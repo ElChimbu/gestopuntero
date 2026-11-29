@@ -1,0 +1,104 @@
+import type {
+  Action,
+  CalibrationRect,
+  EngineConfig,
+  EngineState,
+  Handedness,
+  Vec2,
+} from "../engine/types";
+import type { TwoHandConfig, TwoHandEvent } from "../engine/twoHands";
+
+export type ControlHand = "auto" | Handedness;
+
+export interface TrackerConfig {
+  engine: Partial<EngineConfig>;
+  twoHand: Partial<TwoHandConfig>;
+  controlHand: ControlHand;
+}
+
+/** Mensajes del hilo principal al worker de seguimiento. */
+export type ToWorker =
+  | { type: "init"; wasmBase: string; modelUrl: string; delegates: ("GPU" | "CPU")[]; numHands: number }
+  | { type: "stream"; readable: ReadableStream<VideoFrame> }
+  | { type: "track"; track: MediaStreamTrack }
+  | { type: "bitmap"; bitmap: ImageBitmap }
+  | { type: "stopStream" }
+  | { type: "config"; config: Partial<TrackerConfig> }
+  | { type: "calibration"; rect: CalibrationRect | null }
+  | { type: "enabled"; enabled: boolean }
+  | { type: "visible"; visible: boolean }
+  | { type: "forceRelease" }
+  /** golpe de sonido del micrófono; `at` = performance.timeOrigin + performance.now() */
+  | { type: "audioTransient"; at: number };
+
+export interface FrameResult {
+  type: "result";
+  actions: Action[];
+  state: EngineState;
+  cursor: Vec2 | null;
+  pointer: Vec2 | null;
+  pinchRatio: number | null;
+  armed: boolean;
+  handVisible: boolean;
+  /** cantidad de manos detectadas */
+  hands: number;
+  /** 21 puntos (x, y) por mano en imagen espejada, solo si la ventana está visible */
+  landmarks: Float32Array | null;
+  /** índice de la mano que controla dentro de `landmarks` (-1 = ninguna) */
+  controlIndex: number;
+  /** gestos de dos manos reconocidos en este frame */
+  events: TwoHandEvent[];
+  /** avance del gesto de marco (0..1) */
+  frameProgress: number;
+  /** diagnóstico en pantalla (solo con la ventana visible) */
+  debug: HandDebug[] | null;
+  /** estado del gesto de marco para el diagnóstico */
+  frameStatus: string;
+  /** medidas crudas de la mano que controla (perfiles, avisos de calidad, práctica) */
+  metrics: HandMetrics | null;
+}
+
+export interface HandMetrics {
+  /** relación pulgar-índice sin filtrar */
+  pinch: number;
+  /** largo de palma en unidades de alto de imagen */
+  palm: number;
+  /** centro de la palma en imagen espejada */
+  cx: number;
+  cy: number;
+}
+
+export interface HandDebug {
+  /** centro de la palma en imagen espejada */
+  x: number;
+  y: number;
+  labels: string[];
+}
+
+export interface WorkerStats {
+  type: "stats";
+  fps: number;
+  cameraFps: number;
+  dropped: number;
+  procMs: number;
+  visible: boolean;
+  enabled: boolean;
+  idle: boolean;
+  /** brillo medio de la imagen (0..255), null si todavía no se midió */
+  luma: number | null;
+  /** modo reposo (sin manos hace rato: 5 cuadros por segundo) */
+  dozing: boolean;
+  /** siguiendo dos manos en continuo */
+  twoMode: boolean;
+}
+
+/** Mensajes del worker al hilo principal. */
+export type FromWorker =
+  | { type: "ready"; delegate: "GPU" | "CPU" }
+  | { type: "error"; message: string; fatal: boolean }
+  | { type: "streamEnded" }
+  | { type: "needBitmaps" }
+  /** aviso para el usuario (recuperaciones automáticas) */
+  | { type: "notice"; text: string; tone: "info" | "warn" }
+  | FrameResult
+  | WorkerStats;

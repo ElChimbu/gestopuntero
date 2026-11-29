@@ -1,0 +1,50 @@
+:root {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+#hud {
+  width: 100vw;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+}
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 16px);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(13, 18, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8eef0;
+  font-size: 15px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.pill.visible {
+  opacity: 1;
+  transform: none;
+}
+.text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: #93a3a8;
+}
+.pill[data-tone="active"] .dot,
+.pill[data-tone="ok"] .dot {
+  background: #2dd4bf;
+}
+.pill[data-tone="warn"] .dot {
+  background: #facc15;
+}
+.pill[data-tone="paused"] .dot {
+  background: #6b7780;
+}

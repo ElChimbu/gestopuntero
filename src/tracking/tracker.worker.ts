@@ -1,0 +1,514 @@
+/// <reference lib="webworker" />
+// Worker de seguimiento: lee frames de la cámara, ejecuta MediaPipe Hand Landmarker y los motores
+// de gestos, y devuelve acciones tipadas. Vive fuera del hilo de la interfaz para que ocultar
+// la ventana (sin requestAnimationFrame, timers frenados) no detenga el control del mouse.
+
+import { FilesetResolver, HandLandmarker, type HandLandmarkerResult } from "@mediapipe/tasks-vision";
+
+type WasmFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
+import { computeFeatures, type HandFeatures } from "../engine/features";
+import { GestureEngine } from "../engine/gestureEngine";
+import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
+import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
+import type { Action, Handedness, Vec2 } from "../engine/types";
+import type { FromWorker, HandDebug, ToWorker } from "./protocol";
+import { DetectorScheduler, Doze } from "./scheduler";
+
+declare const self: DedicatedWorkerGlobalScope;
+
+// MediaStreamTrackProcessor existe en Chromium (WebView2) pero no está en lib.dom.
+declare class MediaStreamTrackProcessor {
+  constructor(init: { track: MediaStreamTrack; maxBufferSize?: number });
+  readonly readable: ReadableStream<VideoFrame>;
+}
+
+const post = (msg: FromWorker, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
+
+// Dos reconocedores: uno de una mano para cada cuadro y otro de dos manos que se consulta cada
+// tanto (y toma el control mientras se vean dos manos). Ver scheduler.ts.
+let lmOne: HandLandmarker | null = null;
+let lmTwo: HandLandmarker | null = null;
+let creatingTwo = false;
+let twoWanted = true;
+let fileset: WasmFileset | null = null;
+const scheduler = new DetectorScheduler();
+const doze = new Doze();
+// recuperación del reconocimiento (contexto de la GPU perdido, driver actualizado, suspensión)
+let initArgs: { wasmBase: string; modelUrl: string; delegates: ("GPU" | "CPU")[] } | null = null;
+let currentDelegate: "GPU" | "CPU" | null = null;
+let errorStreak = 0;
+let lastErrorPost = 0;
+let recreating = false;
+const gpuFailures: number[] = [];
+const ERRORS_BEFORE_RECREATE = 8;
+const engine = new GestureEngine();
+const twoHands = new TwoHandGestures();
+let controlPref: ControlHandPref = "auto";
+let lastControl: Vec2 | null = null;
+let visible = true;
+let enabled = false;
+let lastTs = 0;
+
+// ── fuente de frames: solo el más reciente ──
+let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
+let pending: VideoFrame | ImageBitmap | null = null;
+let busy = false;
+const tick = new MessageChannel();
+tick.port1.onmessage = () => processLatest();
+
+// ── estadísticas ──
+let framesIn = 0;
+let framesDone = 0;
+let dropped = 0;
+let procAvg = 0;
+let idleNow = false;
+
+function closeFrame(f: VideoFrame | ImageBitmap) {
+  try {
+    f.close();
+  } catch {
+    /* ya cerrado */
+  }
+}
+
+function accept(frame: VideoFrame | ImageBitmap) {
+  framesIn++;
+  if (pending) {
+    // Llegó un frame nuevo antes de procesar el anterior: el viejo se descarta.
+    closeFrame(pending);
+    dropped++;
+  }
+  pending = frame;
+  if (!busy) {
+    busy = true;
+    // Ceder una tarea permite que entren frames ya encolados y procesar el último.
+    tick.port2.postMessage(0);
+  }
+}
+
+function processLatest() {
+  const frame = pending;
+  pending = null;
+  if (!frame) {
+    busy = false;
+    return;
+  }
+  try {
+    handleFrame(frame);
+    errorStreak = 0;
+  } catch (e) {
+    errorStreak++;
+    const now = performance.now();
+    if (now - lastErrorPost > 5000) {
+      lastErrorPost = now;
+      post({ type: "error", message: `Error al procesar un cuadro: ${String(e)}`, fatal: false });
+    }
+    if (errorStreak >= ERRORS_BEFORE_RECREATE && !recreating) void recreateLandmarker();
+  } finally {
+    closeFrame(frame);
+  }
+  if (pending) tick.port2.postMessage(0);
+  else busy = false;
+}
+
+/** MediaPipe etiqueta la mano suponiendo una imagen espejada; la nuestra no lo está. */
+function realHandedness(res: HandLandmarkerResult, i: number): Handedness | null {
+  const cat = (res.handedness ?? res.handednesses)?.[i]?.[0]?.categoryName;
+  if (cat === "Left") return "Right";
+  if (cat === "Right") return "Left";
+  return null;
+}
+
+function emptyResult(actions: Action[]): FromWorker {
+  return {
+    type: "result",
+    actions,
+    state: engine.currentState,
+    cursor: null,
+    pointer: null,
+    pinchRatio: null,
+    armed: false,
+    handVisible: false,
+    hands: 0,
+    landmarks: null,
+    controlIndex: -1,
+    events: [],
+    frameProgress: 0,
+    debug: null,
+    frameStatus: "",
+    metrics: null,
+  };
+}
+
+// ── brillo de la imagen (para el aviso de poca luz): cada 15 cuadros, en miniatura ──
+let lumaCanvas: OffscreenCanvas | null = null;
+let lumaCtx: OffscreenCanvasRenderingContext2D | null = null;
+let lumaAvg: number | null = null;
+let lumaCounter = 0;
+
+function measureLuma(frame: VideoFrame | ImageBitmap) {
+  if (++lumaCounter % 15 !== 0) return;
+  try {
+    lumaCanvas ??= new OffscreenCanvas(32, 24);
+    lumaCtx ??= lumaCanvas.getContext("2d", { willReadFrequently: true });
+    if (!lumaCtx) return;
+    lumaCtx.drawImage(frame, 0, 0, 32, 24);
+    const d = lumaCtx.getImageData(0, 0, 32, 24).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const l = sum / (d.length / 4);
+    lumaAvg = lumaAvg === null ? l : lumaAvg * 0.7 + l * 0.3;
+  } catch {
+    /* sin medición: el aviso de luz simplemente no aparece */
+  }
+}
+
+/** Etiquetas cortas de lo que el motor ve en cada mano (para entender por qué un gesto no sale). */
+function describeHand(f: HandFeatures, control: boolean): HandDebug {
+  const close = engine.config.pinchCloseRatio;
+  const labels: string[] = [];
+  if (control) labels.push("controla");
+  if (f.fist) labels.push("puño");
+  else if (f.lPose) labels.push("L");
+  else if (f.open) labels.push("abierta");
+  if (f.pinchRatio < close) labels.push("pinza índice");
+  if (f.middlePinchRatio < close) labels.push("pulgar+medio");
+  if (f.ringPinchRatio < close) labels.push("pulgar+anular");
+  return { x: f.palmCenter.x, y: f.palmCenter.y, labels };
+}
+
+function handleFrame(frame: VideoFrame | ImageBitmap) {
+  if (!lmOne) return;
+  // En pausa y con la ventana oculta no hace falta detectar: ahorro de CPU.
+  idleNow = !enabled && !visible;
+  if (idleNow) return;
+  // Modo reposo: sin manos hace 2 min, 5 cuadros por segundo.
+  if (!doze.shouldProcess(performance.now())) {
+    return;
+  }
+  measureLuma(frame);
+
+  const w = "displayWidth" in frame ? frame.displayWidth : frame.width;
+  const h = "displayHeight" in frame ? frame.displayHeight : frame.height;
+  const aspect = w / h;
+  let t = performance.now();
+  if (t <= lastTs) t = lastTs + 0.01;
+  lastTs = t;
+
+  const t0 = performance.now();
+  const which = scheduler.pick(t) === "two" && lmTwo ? "two" : "one";
+  const res = (which === "two" ? lmTwo! : lmOne).detectForVideo(frame, t);
+  const count = res.landmarks?.length ?? 0;
+  scheduler.report(which, count, t);
+  doze.report(count > 0, t);
+  const feats: HandFeatures[] = [];
+  for (let i = 0; i < count; i++) {
+    const f = computeFeatures(
+      {
+        landmarks: res.landmarks[i],
+        world: res.worldLandmarks?.[i] ?? null,
+        aspect,
+        handedness: realHandedness(res, i),
+      },
+      engine.config.tipWeight,
+    );
+    if (f) feats.push(f);
+  }
+
+  const ci = chooseControlHand(
+    feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
+    controlPref,
+    lastControl,
+  );
+  const control = ci >= 0 ? feats[ci] : null;
+  if (control) lastControl = control.indexMcp;
+
+  // Gestos de dos manos primero: si hay uno en curso, el puntero se congela este cuadro.
+  let twoActions: Action[] = [];
+  let events: TwoHandEvent[] = [];
+  if (enabled) {
+    const two = twoHands.update(feats, t, engine.lastSnapAt);
+    if (two.busy) engine.suspend(t + 150);
+    // Un gesto de dos manos con el botón presionado podría soltar algo donde no se quería.
+    if (!engine.isButtonDown) {
+      twoActions = two.actions;
+      events = two.events;
+    }
+  }
+  const out = engine.updateFeatures(control, t);
+  const actions = [...out.actions, ...twoActions];
+  procAvg = procAvg * 0.9 + (performance.now() - t0) * 0.1;
+  framesDone++;
+
+  let landmarks: Float32Array | null = null;
+  if (visible && count > 0) {
+    landmarks = new Float32Array(42 * count);
+    for (let k = 0; k < count; k++) {
+      res.landmarks[k].forEach((p, i) => {
+        landmarks![k * 42 + i * 2] = 1 - p.x;
+        landmarks![k * 42 + i * 2 + 1] = p.y;
+      });
+    }
+  }
+  post(
+    {
+      type: "result",
+      actions,
+      state: out.state,
+      cursor: out.cursor,
+      pointer: out.pointer,
+      pinchRatio: out.pinchRatio,
+      armed: out.armed,
+      handVisible: control !== null,
+      hands: count,
+      landmarks,
+      controlIndex: ci,
+      events,
+      frameProgress: twoHands.frameProgress(),
+      debug: visible ? feats.map((f, i) => describeHand(f, i === ci)) : null,
+      frameStatus: twoHands.frameStatus,
+      metrics: control
+        ? { pinch: control.pinchRatio, palm: control.palmLength, cx: control.palmCenter.x, cy: control.palmCenter.y }
+        : null,
+    },
+    landmarks ? [landmarks.buffer] : [],
+  );
+}
+
+async function readLoop(r: ReadableStreamDefaultReader<VideoFrame>) {
+  try {
+    for (;;) {
+      const { value, done } = await r.read();
+      if (done) break;
+      if (r !== reader) {
+        closeFrame(value);
+        break;
+      }
+      accept(value);
+    }
+  } catch (e) {
+    if (r === reader) post({ type: "error", message: `La cámara dejó de enviar video: ${String(e)}`, fatal: false });
+  }
+  if (r === reader) {
+    reader = null;
+    post({ type: "streamEnded" });
+  }
+}
+
+function stopStream() {
+  const r = reader;
+  reader = null;
+  if (r) r.cancel().catch(() => {});
+  if (pending) {
+    closeFrame(pending);
+    pending = null;
+  }
+  emitRelease();
+}
+
+/** Libera el botón si el motor lo tenía presionado (cámara perdida, flujo detenido). */
+function emitRelease() {
+  const actions = engine.forceRelease();
+  twoHands.reset();
+  if (actions.length || enabled) post(emptyResult(actions));
+}
+
+/**
+ * Rehace el reconocedor después de errores seguidos. Si la GPU falla dos veces en dos minutos,
+ * se pasa a la CPU (más lenta, pero estable).
+ */
+async function recreateLandmarker() {
+  if (!initArgs) return;
+  recreating = true;
+  const t = performance.now();
+  if (currentDelegate === "GPU") gpuFailures.push(t);
+  while (gpuFailures.length && gpuFailures[0] < t - 120_000) gpuFailures.shift();
+  const delegates: ("GPU" | "CPU")[] = gpuFailures.length >= 2 ? ["CPU"] : initArgs.delegates;
+  for (const lm of [lmOne, lmTwo]) {
+    try {
+      lm?.close();
+    } catch {
+      /* ya inválido */
+    }
+  }
+  lmOne = null;
+  lmTwo = null;
+  emitRelease();
+  await init(initArgs.wasmBase, initArgs.modelUrl, delegates, twoWanted ? 2 : 1);
+  errorStreak = 0;
+  recreating = false;
+  if (lmOne) {
+    post({
+      type: "notice",
+      text: delegates.length === 1 && delegates[0] === "CPU" && initArgs.delegates[0] === "GPU"
+        ? "Reconocimiento reiniciado en la CPU (la placa de video falló)"
+        : "Reconocimiento reiniciado",
+      tone: "info",
+    });
+  }
+}
+
+let moduleFactory: unknown = null;
+
+/**
+ * MediaPipe carga el WASM con un import dinámico y borra `self.ModuleFactory` al crear cada
+ * reconocedor; en un worker de módulo el segundo import sale de la caché y no lo vuelve a definir
+ * ("ModuleFactory not set"). Lo guardamos y lo reponemos antes de cada creación (también hace
+ * falta para rehacer el reconocedor tras errores).
+ */
+async function ensureModuleFactory() {
+  const g = self as unknown as { ModuleFactory?: unknown };
+  if (!moduleFactory) {
+    const mod = (await import(/* @vite-ignore */ fileset!.wasmLoaderPath)) as { default?: unknown };
+    moduleFactory = mod.default ?? g.ModuleFactory ?? null;
+  }
+  if (moduleFactory) g.ModuleFactory = moduleFactory;
+}
+
+async function createLandmarker(numHands: number, delegate: "GPU" | "CPU", modelUrl: string) {
+  await ensureModuleFactory();
+  return HandLandmarker.createFromOptions(fileset!, {
+    baseOptions: { modelAssetPath: modelUrl, delegate },
+    runningMode: "VIDEO",
+    numHands,
+    // Umbrales algo más bajos que los de fábrica: la mano se sigue mejor en ángulos difíciles;
+    // los falsos positivos los filtra el motor (frames de confirmación, mediana, histéresis).
+    minHandDetectionConfidence: 0.55,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.4,
+  });
+}
+
+/** Crea (o cierra) el reconocedor de dos manos según haga falta. */
+async function syncTwoHandLandmarker() {
+  scheduler.twoEnabled = twoWanted && lmTwo !== null;
+  if (twoWanted && !lmTwo && !creatingTwo && fileset && currentDelegate && initArgs) {
+    creatingTwo = true;
+    try {
+      lmTwo = await createLandmarker(2, currentDelegate, initArgs.modelUrl);
+    } catch (e) {
+      post({ type: "error", message: `No se pudo preparar la detección de dos manos: ${String(e)}`, fatal: false });
+    }
+    creatingTwo = false;
+  } else if (!twoWanted && lmTwo) {
+    try {
+      lmTwo.close();
+    } catch {
+      /* ya cerrado */
+    }
+    lmTwo = null;
+  }
+  scheduler.twoEnabled = twoWanted && lmTwo !== null;
+}
+
+async function init(wasmBase: string, modelUrl: string, delegates: ("GPU" | "CPU")[], hands: number) {
+  twoWanted = hands >= 2;
+  if (!initArgs) initArgs = { wasmBase, modelUrl, delegates };
+  try {
+    fileset ??= await FilesetResolver.forVisionTasks(wasmBase, true);
+    let lastErr: unknown = null;
+    for (const delegate of delegates) {
+      try {
+        lmOne = await createLandmarker(1, delegate, modelUrl);
+        currentDelegate = delegate;
+        await syncTwoHandLandmarker();
+        post({ type: "ready", delegate });
+        return;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr;
+  } catch (e) {
+    post({ type: "error", message: `No se pudo cargar el modelo de manos: ${String(e)}`, fatal: true });
+  }
+}
+
+self.onmessage = (ev: MessageEvent<ToWorker>) => {
+  const msg = ev.data;
+  switch (msg.type) {
+    case "init":
+      void init(msg.wasmBase, msg.modelUrl, msg.delegates, msg.numHands);
+      break;
+    case "stream":
+      stopStream();
+      reader = msg.readable.getReader();
+      void readLoop(reader);
+      break;
+    case "track": {
+      stopStream();
+      try {
+        const proc = new MediaStreamTrackProcessor({ track: msg.track, maxBufferSize: 2 });
+        reader = proc.readable.getReader();
+        void readLoop(reader);
+      } catch {
+        post({ type: "needBitmaps" });
+      }
+      break;
+    }
+    case "bitmap":
+      accept(msg.bitmap);
+      break;
+    case "stopStream":
+      stopStream();
+      break;
+    case "config": {
+      const c = msg.config;
+      if (c.engine) engine.setConfig(c.engine);
+      if (c.twoHand) {
+        twoHands.setConfig(c.twoHand);
+        const wanted = !!(c.twoHand.clap || c.twoHand.frame);
+        if (wanted !== twoWanted) {
+          twoWanted = wanted;
+          void syncTwoHandLandmarker();
+        }
+      }
+      if (c.controlHand) controlPref = c.controlHand;
+      break;
+    }
+    case "calibration":
+      engine.setCalibration(msg.rect);
+      break;
+    case "enabled": {
+      enabled = msg.enabled;
+      doze.wake(performance.now());
+      twoHands.reset();
+      post(emptyResult(engine.setEnabled(msg.enabled)));
+      break;
+    }
+    case "visible":
+      visible = msg.visible;
+      break;
+    case "forceRelease":
+      emitRelease();
+      break;
+    case "audioTransient":
+      // mismo reloj que los cuadros: performance.now() de este worker
+      twoHands.audioTransient(msg.at - performance.timeOrigin);
+      break;
+  }
+};
+
+// Estadísticas cada segundo. Los timers de un worker dedicado no se frenan con la ventana oculta.
+let lastStatT = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const dt = (now - lastStatT) / 1000;
+  lastStatT = now;
+  post({
+    type: "stats",
+    fps: framesDone / dt,
+    cameraFps: framesIn / dt,
+    dropped,
+    procMs: procAvg,
+    visible,
+    enabled,
+    idle: idleNow,
+    luma: lumaAvg,
+    dozing: doze.dozing,
+    twoMode: scheduler.twoMode(now),
+  });
+  framesDone = 0;
+  framesIn = 0;
+  dropped = 0;
+}, 1000);

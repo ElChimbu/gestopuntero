@@ -1,0 +1,210 @@
+// Tipos compartidos por el motor de gestos, el worker de seguimiento y la capa nativa.
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type Handedness = "Left" | "Right";
+
+/**
+ * Una mano detectada en un frame.
+ * `landmarks`: 21 puntos normalizados de la imagen SIN espejar (x: 0 = izquierda de la imagen
+ * de la cámara, y: 0 = arriba). `world`: 21 puntos en metros que MediaPipe entrega
+ * independientes de la rotación de la mano; se usan para ángulos y distancias.
+ */
+export interface HandFrame {
+  landmarks: Vec3[];
+  world?: Vec3[] | null;
+  /** ancho / alto del frame de video */
+  aspect: number;
+  /** mano real del usuario (ya corregida para cámara sin espejar) */
+  handedness?: Handedness | null;
+}
+
+/**
+ * Acciones tipadas que Rust ejecuta. Coordenadas normalizadas (0..1) sobre el rectángulo que
+ * envuelve TODOS los monitores (escritorio virtual de Windows).
+ */
+export type Action =
+  | { type: "move"; x: number; y: number }
+  | { type: "leftDown"; x: number; y: number }
+  | { type: "leftUp" }
+  | { type: "rightClick"; x: number; y: number }
+  /** clic con la rueda (botón del medio): abre enlaces en una pestaña nueva */
+  | { type: "middleClick"; x: number; y: number }
+  /** rueda vertical, unidades de Windows (120 = una muesca); positivo = hacia arriba */
+  | { type: "scroll"; delta: number }
+  /** rueda horizontal; positivo = hacia la derecha */
+  | { type: "hscroll"; delta: number }
+  /** aplauso: pausa toda la multimedia que suena, o reanuda lo que se pausó */
+  | { type: "mediaToggle" }
+  /** gesto de marco: pantalla completa del video del monitor principal */
+  | { type: "fullscreenToggle" };
+
+export type EngineState =
+  | "paused"
+  | "searching"
+  | "pointing"
+  | "pinching"
+  | "dragging"
+  | "scrolling";
+
+/** Rectángulo de alcance cómodo en coordenadas de imagen ESPEJADA (0..1). */
+export interface CalibrationRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Rectángulo normalizado dentro del escritorio virtual (0..1). */
+export interface ScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ScreenLayout {
+  monitors: ScreenRect[];
+  primary: number;
+  /** ancho / alto en píxeles del escritorio virtual */
+  aspect: number;
+}
+
+export const SINGLE_SCREEN: ScreenLayout = {
+  monitors: [{ x: 0, y: 0, w: 1, h: 1 }],
+  primary: 0,
+  aspect: 16 / 9,
+};
+
+export type MonitorMode = "all" | "primary";
+
+/**
+ * Cómo se hace el clic izquierdo:
+ *  - "pinch": pinza pulgar-índice (pulsa al cerrar, suelta al abrir).
+ *  - "snap": chasquido de dedos; la pinza solo sirve para arrastrar (pulsa recién al moverse).
+ *  - "both": las dos cosas.
+ */
+export type ClickMode = "pinch" | "snap" | "both";
+
+export interface EngineConfig {
+  /** 0 = respuesta inmediata, 1 = máximo suavizado */
+  smoothing: number;
+  /** relación pulgar-índice / tamaño de palma por debajo de la cual la pinza se cierra */
+  pinchCloseRatio: number;
+  /** relación por encima de la cual la pinza se abre (histéresis: > pinchCloseRatio) */
+  pinchOpenRatio: number;
+  /** relación a partir de la cual consideramos que los dedos empiezan a acercarse */
+  pinchApproachRatio: number;
+  pinchConfirmFrames: number;
+  releaseConfirmFrames: number;
+  /** distancia (en altos del escritorio) que la mano recorre con la pinza cerrada para arrastrar */
+  dragStartMargin: number;
+  /** monitores y modo de uso */
+  layout: ScreenLayout;
+  monitorMode: MonitorMode;
+  /** tiempo sin mano antes de declararla perdida (y liberar botones) */
+  lostGraceMs: number;
+  /** frames con la mano abierta necesarios para rearmar la pinza */
+  neutralFrames: number;
+  pressLookbackMs: number;
+  pressMaxLookbackMs: number;
+  releaseSettleMs: number;
+  /** puño: frames para entrar y salir del scroll */
+  scrollEnterFrames: number;
+  scrollExitFrames: number;
+  /** muescas de rueda por cada largo de palma que se arrastra el puño */
+  scrollNotchesPerPalm: number;
+  /** false = el contenido sigue a la mano (como arrastrar una página en el celular) */
+  scrollInvert: boolean;
+  scrollHorizontal: boolean;
+  scrollInertia: boolean;
+  postScrollPinchBlockMs: number;
+  /** peso de la punta del índice frente a su nudillo para apuntar (0 = nudillo, 1 = punta) */
+  tipWeight: number;
+  clickMode: ClickMode;
+  /** tocar pulgar + medio y separarlos (sin chasquear) = clic con la rueda */
+  middleClick: boolean;
+  /** pulgar + anular = clic derecho */
+  rightClick: boolean;
+}
+
+export const DEFAULT_CONFIG: EngineConfig = {
+  smoothing: 0.55,
+  pinchCloseRatio: 0.32,
+  pinchOpenRatio: 0.48,
+  pinchApproachRatio: 0.7,
+  pinchConfirmFrames: 2,
+  releaseConfirmFrames: 2,
+  dragStartMargin: 0.02,
+  layout: SINGLE_SCREEN,
+  monitorMode: "all",
+  lostGraceMs: 250,
+  neutralFrames: 3,
+  pressLookbackMs: 90,
+  pressMaxLookbackMs: 220,
+  releaseSettleMs: 150,
+  scrollEnterFrames: 4,
+  scrollExitFrames: 3,
+  scrollNotchesPerPalm: 8,
+  scrollInvert: false,
+  scrollHorizontal: true,
+  scrollInertia: true,
+  postScrollPinchBlockMs: 350,
+  tipWeight: 0.2,
+  clickMode: "both",
+  middleClick: true,
+  rightClick: true,
+};
+
+export const DEFAULT_CALIBRATION: CalibrationRect = {
+  left: 0.25,
+  top: 0.2,
+  right: 0.75,
+  bottom: 0.7,
+};
+
+export interface EngineOutput {
+  actions: Action[];
+  state: EngineState;
+  /** posición del cursor en el escritorio virtual (0..1), si existe */
+  cursor: Vec2 | null;
+  /** punto de apuntado en imagen espejada (0..1), para calibración y overlay */
+  pointer: Vec2 | null;
+  /** relación de pinza actual */
+  pinchRatio: number | null;
+  /** la pinza está habilitada (se vio una posición neutra) */
+  armed: boolean;
+}
+
+/** Índices de MediaPipe Hand Landmarker */
+export const LM = {
+  WRIST: 0,
+  THUMB_MCP: 2,
+  THUMB_IP: 3,
+  THUMB_TIP: 4,
+  INDEX_MCP: 5,
+  INDEX_PIP: 6,
+  INDEX_DIP: 7,
+  INDEX_TIP: 8,
+  MIDDLE_MCP: 9,
+  MIDDLE_PIP: 10,
+  MIDDLE_DIP: 11,
+  MIDDLE_TIP: 12,
+  RING_MCP: 13,
+  RING_PIP: 14,
+  RING_DIP: 15,
+  RING_TIP: 16,
+  PINKY_MCP: 17,
+  PINKY_PIP: 18,
+  PINKY_DIP: 19,
+  PINKY_TIP: 20,
+} as const;

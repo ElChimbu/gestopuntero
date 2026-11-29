@@ -1,0 +1,19 @@
+[package]
+name = "input-exec"
+version = "0.1.0"
+edition = "2021"
+description = "Ejecuta acciones de puntero (move/leftDown/leftUp/scroll) con SendInput, preservando el orden"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+serde_json = "1"

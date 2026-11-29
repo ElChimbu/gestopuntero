@@ -1,0 +1,775 @@
+import { OneEuro2D, smoothingToFilter } from "./filters";
+import { computeFeatures, HandFeatures, mapToUnit } from "./features";
+import { constrainToScreens, targetRect } from "./screens";
+import {
+  Action,
+  CalibrationRect,
+  DEFAULT_CALIBRATION,
+  DEFAULT_CONFIG,
+  EngineConfig,
+  EngineOutput,
+  EngineState,
+  HandFrame,
+  Vec2,
+} from "./types";
+
+interface HistoryEntry {
+  t: number;
+  x: number;
+  y: number;
+  ratio: number;
+}
+
+const HISTORY_MS = 400;
+const MOVE_EPSILON = 1e-4;
+/** distancia de pantalla que hay que mover la mano para absorber ~63 % de un desfase */
+const OFFSET_ABSORB_DISTANCE = 0.05;
+/** velocidad (altos de pantalla/s) por debajo de la cual la mano se considera quieta */
+const SETTLE_STILL_SPEED = 0.08;
+const SETTLE_EXTRA_MS = 300;
+/** clic derecho: frames de confirmación (más que la pinza principal: es menos frecuente) */
+const RIGHT_CONFIRM_FRAMES = 3;
+/** chasquido: cuánto debe flexionarse el medio de golpe al soltar el pulgar */
+const SNAP_CURL_JUMP = 0.22;
+/** tiempo para decidir si el pulgar-medio fue chasquido o un toque (clic central) */
+const TAP_DECIDE_MS = 130;
+/** el cursor se congela como mucho esto mientras el pulgar toca el medio o el anular */
+const TAP_FREEZE_MS = 400;
+/** un toque pulgar-medio más largo que esto no es un clic central (pulgar apoyado) */
+const MIDDLE_CLICK_MAX_MS = 700;
+/** preparación del chasquido más larga que esto se ignora */
+const SNAP_MAX_HOLD_MS = 3000;
+/** pausa mínima entre chasquidos (permite el doble clic: Windows da 500 ms) */
+const TAP_REARM_MS = 60;
+/** scroll con el puño */
+const SCROLL_AXIS_LOCK_PALMS = 0.12;
+const SCROLL_DEADBAND_PALMS = 0.006;
+const INERTIA_MIN_PALMS_PER_SEC = 1.0;
+const INERTIA_TAU_MS = 300;
+const INERTIA_STOP_UNITS_PER_SEC = 150;
+
+/**
+ * Motor de gestos de una mano: recibe los puntos de la mano que controla y produce acciones
+ * tipadas (move, leftDown, leftUp, rightClick, scroll, hscroll). No conoce la cámara ni Windows;
+ * es determinista respecto del tiempo que se le pasa, así se prueba con frames sintéticos.
+ */
+export class GestureEngine {
+  private cfg: EngineConfig;
+  private calib: CalibrationRect;
+  private readonly filter: OneEuro2D;
+  private readonly palmFilter = new OneEuro2D(2.5, 2.0);
+
+  private enabled = false;
+  private state: EngineState = "paused";
+  private buttonDown = false;
+  private armed = false;
+  private neutralCount = 0;
+  private closeCount = 0;
+  private openCount = 0;
+  private rightLatched = false;
+  private rightOpenCount = 0;
+  private ratioHist: number[] = [];
+  private middleHist: number[] = [];
+  private ringHist: number[] = [];
+
+  // toques con pulgar + medio/anular y chasquido
+  private tap: { finger: "middle" | "ring"; start: number; frames: number; curlSum: number; pos: Vec2 } | null = null;
+  private tapRelease: { t: number; curlBefore: number; pos: Vec2; allowMiddle: boolean } | null = null;
+  /** los toques con medio/anular se habilitan aparte de la pinza: el doble chasquido no espera */
+  private tapArmed = false;
+  private tapArmCount = 0;
+  private tapBlockedUntil = 0;
+  /** gesto de dos manos en curso: el cursor no se mueve hasta este momento */
+  private suspendUntil = 0;
+  private pendingSnap: { t: number; pos: Vec2; frames: number } | null = null;
+  private snapAt = -Infinity;
+  /** modo chasquido: posición donde se cerró la pinza, a la espera de que se mueva para arrastrar */
+  private deferredPress: Vec2 | null = null;
+
+  private cursor: Vec2 | null = null;
+  private offset: Vec2 = { x: 0, y: 0 };
+  private prevFiltered: Vec2 | null = null;
+  private pressFiltered: Vec2 | null = null;
+  private history: HistoryEntry[] = [];
+  private heldIndexVec: Vec2 | null = null;
+
+  private settleUntil = 0;
+  private settleMaxUntil = 0;
+  private pinchBlockedUntil = 0;
+  private lastSeenT: number | null = null;
+  private lastT: number | null = null;
+
+  // scroll con el puño
+  private fistCount = 0;
+  private notFistCount = 0;
+  private scrollRest: Vec2 | null = null;
+  private scrollLast: Vec2 | null = null;
+  private scrollAxis: "x" | "y" | null = null;
+  private accY = 0;
+  private accX = 0;
+  private velY = 0; // unidades de rueda / s
+  private velX = 0;
+  private inertia: { vy: number; vx: number } | null = null;
+
+  constructor(config: Partial<EngineConfig> = {}, calibration: CalibrationRect | null = null) {
+    this.cfg = { ...DEFAULT_CONFIG, ...config };
+    this.calib = calibration ?? DEFAULT_CALIBRATION;
+    const f = smoothingToFilter(this.cfg.smoothing);
+    this.filter = new OneEuro2D(f.minCutoff, f.beta);
+  }
+
+  get config(): Readonly<EngineConfig> {
+    return this.cfg;
+  }
+
+  get isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  get isButtonDown(): boolean {
+    return this.buttonDown;
+  }
+
+  get currentState(): EngineState {
+    return this.state;
+  }
+
+  /** Momento del último chasquido reconocido (para no confundirlo con un aplauso). */
+  get lastSnapAt(): number {
+    return this.snapAt;
+  }
+
+  setConfig(partial: Partial<EngineConfig>): void {
+    const layoutChanged = partial.layout !== undefined || partial.monitorMode !== undefined;
+    this.cfg = { ...this.cfg, ...partial };
+    const f = smoothingToFilter(this.cfg.smoothing);
+    this.filter.configure(f.minCutoff, f.beta);
+    if (layoutChanged) {
+      this.filter.reset();
+      this.offset = { x: 0, y: 0 };
+    }
+  }
+
+  setCalibration(rect: CalibrationRect | null): void {
+    this.calib = rect ?? DEFAULT_CALIBRATION;
+    this.filter.reset();
+    this.offset = { x: 0, y: 0 };
+  }
+
+  /** Activa o pausa el control. Al pausar devuelve la liberación del botón si estaba presionado. */
+  setEnabled(on: boolean): Action[] {
+    if (on === this.enabled) return [];
+    const actions: Action[] = [];
+    this.releaseAndReset(actions);
+    this.enabled = on;
+    this.state = on ? "searching" : "paused";
+    this.lastSeenT = null;
+    return actions;
+  }
+
+  /**
+   * Congela el puntero hasta `untilT` (por ejemplo, mientras se arma un marco o un aplauso con
+   * las dos manos): sin movimientos ni clics de la mano que controla.
+   */
+  suspend(untilT: number): void {
+    this.suspendUntil = Math.max(this.suspendUntil, untilT);
+  }
+
+  /** Fuerza la liberación (cámara desconectada, error, salida). */
+  forceRelease(): Action[] {
+    const actions: Action[] = [];
+    this.releaseAndReset(actions);
+    if (this.enabled) this.state = "searching";
+    this.lastSeenT = null;
+    return actions;
+  }
+
+  update(frame: HandFrame | null, tMs: number): EngineOutput {
+    const features = frame ? computeFeatures(frame, this.cfg.tipWeight) : null;
+    return this.updateFeatures(features, tMs);
+  }
+
+  /** Igual que `update`, con las características ya calculadas (el worker las comparte). */
+  updateFeatures(features: HandFeatures | null, tMs: number): EngineOutput {
+    const actions: Action[] = [];
+
+    if (!this.enabled) {
+      return this.output(actions, features);
+    }
+
+    if (!features) {
+      if (this.state !== "searching") {
+        if (this.lastSeenT === null || tMs - this.lastSeenT >= this.cfg.lostGraceMs) {
+          this.releaseAndReset(actions);
+          this.state = "searching";
+        }
+      }
+      return this.output(actions, null);
+    }
+
+    this.lastSeenT = tMs;
+    const dt = this.lastT === null ? 33 : Math.min(Math.max(tMs - this.lastT, 1), 100);
+    this.lastT = tMs;
+
+    if (this.state === "searching") {
+      // Mano recuperada: empezamos limpios y sin pinza hasta ver la mano abierta.
+      this.releaseAndReset(actions);
+      this.lastT = tMs;
+      this.state = "pointing";
+    }
+
+    // Mediana de 3: un frame con la mano en una perspectiva rara no cierra ni abre la pinza.
+    const ratio = this.median(this.ratioHist, features.pinchRatio);
+    const middleRatio = this.median(this.middleHist, features.middlePinchRatio);
+    const ringRatio = this.median(this.ringHist, features.ringPinchRatio);
+
+    const pointer = this.stablePointer(features, ratio);
+    const unit = mapToUnit(pointer, this.calib);
+    const tr = targetRect(this.cfg.layout, this.cfg.monitorMode);
+    const ux = Math.min(Math.max(unit.x, -0.05), 1.05);
+    const uy = Math.min(Math.max(unit.y, -0.05), 1.05);
+    const fp = this.filter.filter(tr.x + ux * tr.w, tr.y + uy * tr.h, tMs);
+
+    if (!this.armed) {
+      this.neutralCount = ratio > this.cfg.pinchOpenRatio && !features.fist ? this.neutralCount + 1 : 0;
+      if (this.neutralCount >= this.cfg.neutralFrames) this.armed = true;
+    }
+
+    if (!this.tapArmed) {
+      const apart = middleRatio > this.cfg.pinchOpenRatio && ringRatio > this.cfg.pinchOpenRatio && !features.fist;
+      this.tapArmCount = apart ? this.tapArmCount + 1 : 0;
+      if (this.tapArmCount >= 2) this.tapArmed = true;
+    }
+
+    if (features.fist) {
+      this.fistCount++;
+      this.notFistCount = 0;
+    } else {
+      this.notFistCount++;
+      this.fistCount = 0;
+    }
+
+    if (this.state === "pointing" && tMs < this.suspendUntil) {
+      // Gesto de dos manos en curso: cursor quieto, sin clics.
+      this.closeCount = 0;
+      this.tap = null;
+      this.tapRelease = null;
+      this.pendingSnap = null;
+      this.holdCursor(fp, tMs, ratio);
+      this.prevFiltered = fp;
+      return this.output(actions, features, pointer, ratio);
+    }
+
+    switch (this.state) {
+      case "pointing":
+        this.stepPointing(actions, features, ratio, middleRatio, ringRatio, fp, tMs, dt);
+        break;
+      case "pinching":
+      case "dragging":
+        this.stepPressed(actions, ratio, fp, tMs);
+        break;
+      case "scrolling":
+        this.stepScrolling(actions, features, fp, tMs, dt);
+        break;
+      default:
+        break;
+    }
+
+    this.prevFiltered = fp;
+    return this.output(actions, features, pointer, ratio);
+  }
+
+  // ───────────────────────────── estados ─────────────────────────────
+
+  private stepPointing(
+    actions: Action[],
+    f: HandFeatures,
+    ratio: number,
+    middleRatio: number,
+    ringRatio: number,
+    fp: Vec2,
+    t: number,
+    dt: number,
+  ): void {
+    const cfg = this.cfg;
+
+    // Puño cerrado: agarrar y arrastrar = scroll.
+    if (this.fistCount >= cfg.scrollEnterFrames) {
+      this.inertia = null;
+      this.tap = null;
+      this.tapRelease = null;
+      this.pendingSnap = null;
+      this.state = "scrolling";
+      this.scrollRest = this.palmFilter.filter(f.palmCenter.x, f.palmCenter.y, t);
+      this.scrollLast = this.scrollRest;
+      this.scrollAxis = null;
+      this.accX = this.accY = this.velX = this.velY = 0;
+      this.closeCount = 0;
+      if (!this.cursor) this.cursor = this.constrain(fp);
+      return;
+    }
+
+    this.emitInertia(actions, dt);
+
+    const snapOn = cfg.clickMode !== "pinch";
+    const fistish = f.fist || this.fistCount > 0;
+
+    // ── chasquido confirmado: un cuadro más para descartar que se esté formando un puño ──
+    if (this.pendingSnap) {
+      this.pendingSnap.frames++;
+      if (fistish) {
+        this.pendingSnap = null;
+      } else if (this.pendingSnap.frames >= 2) {
+        const pos = this.pendingSnap.pos;
+        actions.push({ type: "leftDown", x: pos.x, y: pos.y }, { type: "leftUp" });
+        this.snapAt = this.pendingSnap.t;
+        this.pendingSnap = null;
+        this.afterGestureClick(pos, fp, t, 450);
+        return;
+      }
+      this.holdCursor(fp, t, ratio);
+      return;
+    }
+
+    // ── el pulgar acaba de soltar el medio: ¿chasquido o toque? ──
+    if (this.tapRelease) {
+      const jump = f.curl.middle - this.tapRelease.curlBefore;
+      if (snapOn && jump > SNAP_CURL_JUMP && !f.fist) {
+        this.pendingSnap = { t: this.tapRelease.t, pos: this.tapRelease.pos, frames: 0 };
+        this.tapRelease = null;
+        this.holdCursor(fp, t, ratio);
+        return;
+      }
+      if (t - this.tapRelease.t >= TAP_DECIDE_MS) {
+        const { pos, allowMiddle } = this.tapRelease;
+        this.tapRelease = null;
+        if (cfg.middleClick && allowMiddle && !fistish) {
+          actions.push({ type: "middleClick", x: pos.x, y: pos.y });
+          this.afterGestureClick(pos, fp, t, 250);
+          return;
+        }
+      } else {
+        this.holdCursor(fp, t, ratio);
+        return;
+      }
+    }
+
+    // ── qué dedo toca el pulgar ──
+    // Un puño a medio formar también acerca pulgar e índice: eso no es una pinza.
+    const fistLike = fistish || f.pinchReach < 0.85;
+    const pinchFree = this.armed && t >= this.pinchBlockedUntil;
+    const tapFree = this.tapArmed && t >= this.tapBlockedUntil;
+    let contact: "index" | "middle" | "ring" | null = null;
+    const min = Math.min(ratio, middleRatio, ringRatio);
+    if (min < cfg.pinchCloseRatio) {
+      if (min === ratio) contact = pinchFree && !fistLike ? "index" : null;
+      else if (tapFree && !fistish) contact = min === middleRatio ? "middle" : "ring";
+    }
+    let restingTap = false;
+
+    // pulgar + medio (preparación del chasquido o toque para clic central)
+    if (contact === "middle" || contact === "ring") {
+      this.closeCount = 0;
+      if (!this.tap || this.tap.finger !== contact) {
+        this.tap = {
+          finger: contact,
+          start: t,
+          frames: 0,
+          curlSum: 0,
+          pos: this.positionAt(t - cfg.pressLookbackMs) ?? this.cursor ?? this.constrain(fp),
+        };
+      }
+      this.tap.frames++;
+      this.tap.curlSum += f.curl.middle;
+      if (contact === "ring" && cfg.rightClick && !this.rightLatched && this.tap.frames >= RIGHT_CONFIRM_FRAMES) {
+        const pos = this.tap.pos;
+        actions.push({ type: "rightClick", x: pos.x, y: pos.y });
+        this.rightLatched = true;
+        this.rightOpenCount = 0;
+        this.afterGestureClick(pos, fp, t, 250, false);
+        return;
+      }
+      if (t - this.tap.start < TAP_FREEZE_MS) {
+        this.holdCursor(fp, t, ratio); // cursor quieto mientras los dedos se tocan
+        return;
+      }
+      // Pulgar apoyado hace rato: el cursor vuelve a moverse (y el clic, si llega, va donde esté).
+      restingTap = true;
+    } else if (this.tap) {
+      const tap = this.tap;
+      this.tap = null;
+      this.tapArmed = false;
+      this.tapArmCount = 0;
+      const held = t - tap.start;
+      if (tap.finger === "middle" && tap.frames >= 2 && held < SNAP_MAX_HOLD_MS) {
+        this.tapRelease = {
+          t,
+          curlBefore: tap.curlSum / tap.frames,
+          pos: tap.pos,
+          allowMiddle: held <= MIDDLE_CLICK_MAX_MS,
+        };
+        // el cuadro en que se suelta ya puede mostrar el medio cerrado (chasquido rápido)
+        const jump = f.curl.middle - this.tapRelease.curlBefore;
+        if (snapOn && jump > SNAP_CURL_JUMP && !f.fist) {
+          this.pendingSnap = { t, pos: tap.pos, frames: 0 };
+          this.tapRelease = null;
+        }
+        this.holdCursor(fp, t, ratio);
+        return;
+      }
+    }
+    if (this.rightLatched) {
+      this.rightOpenCount = ringRatio > cfg.pinchOpenRatio ? this.rightOpenCount + 1 : 0;
+      if (this.rightOpenCount >= 2) this.rightLatched = false;
+    }
+
+    // ── pinza pulgar-índice ──
+    // Con los otros tres dedos muy cerrados y el índice curvándose, la mano puede estar
+    // formando un puño: pedimos un par de frames más antes de presionar.
+    const risky = f.curl.middle > 0.8 && f.curl.ring > 0.8 && f.curl.pinky > 0.8 && f.curl.index > 0.45;
+    this.closeCount = contact === "index" ? this.closeCount + 1 : 0;
+    const needed = cfg.pinchConfirmFrames + (risky ? 2 : 0);
+
+    if (this.closeCount >= needed) {
+      // Presionamos en la última posición estable, antes de que los dedos empezaran a cerrarse.
+      const pos = this.stablePressPosition(t) ?? this.cursor ?? this.constrain(fp);
+      this.inertia = null;
+      this.state = "pinching";
+      this.cursor = pos;
+      this.pressFiltered = fp;
+      this.closeCount = 0;
+      this.openCount = 0;
+      if (cfg.clickMode === "snap") {
+        // En modo chasquido la pinza solo arrastra: se pulsa recién cuando la mano se mueve.
+        this.deferredPress = pos;
+      } else {
+        actions.push({ type: "leftDown", x: pos.x, y: pos.y });
+        this.buttonDown = true;
+      }
+      return;
+    }
+
+    const speed = this.prevFiltered ? this.screenDist(fp, this.prevFiltered) / (dt / 1000) : 0;
+    const settling = t < this.settleUntil || (t < this.settleMaxUntil && speed < SETTLE_STILL_SPEED);
+    if (!settling) this.settleMaxUntil = 0;
+    if (settling && this.cursor) {
+      // Cursor quieto mientras los dedos terminan de moverse y el filtro converge.
+      this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      this.record(t, this.cursor, ratio);
+      return;
+    }
+
+    if ((this.offset.x !== 0 || this.offset.y !== 0) && this.prevFiltered) {
+      // El desfase se absorbe a medida que la mano se mueve, nunca solo.
+      const moved = this.screenDist(fp, this.prevFiltered);
+      const k = Math.exp(-moved / OFFSET_ABSORB_DISTANCE);
+      this.offset = { x: this.offset.x * k, y: this.offset.y * k };
+      if (Math.abs(this.offset.x) < 1e-4 && Math.abs(this.offset.y) < 1e-4) {
+        this.offset = { x: 0, y: 0 };
+      }
+    }
+
+    const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
+    this.emitMove(actions, target);
+    this.record(t, target, ratio);
+    if (restingTap && this.tap) this.tap.pos = target;
+  }
+
+  /** Mantiene el cursor quieto en este cuadro (reanclando el desfase para no saltar después). */
+  private holdCursor(fp: Vec2, t: number, ratio: number): void {
+    if (!this.cursor) this.cursor = this.constrain(fp);
+    this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+    this.record(t, this.cursor, ratio);
+  }
+
+  /** Tras un clic por gesto: cursor asentado y, opcionalmente, pinza bloqueada un momento. */
+  private afterGestureClick(pos: Vec2, fp: Vec2, t: number, blockMs: number, needNeutral = true): void {
+    this.cursor = pos;
+    this.settleUntil = t + this.cfg.releaseSettleMs;
+    this.settleMaxUntil = this.settleUntil + SETTLE_EXTRA_MS;
+    this.offset = { x: pos.x - fp.x, y: pos.y - fp.y };
+    // Solo se bloquea la pinza con el índice (después del chasquido el pulgar queda apoyado
+    // junto al índice). Otro chasquido puede llegar enseguida: así funciona el doble clic.
+    this.pinchBlockedUntil = Math.max(this.pinchBlockedUntil, t + blockMs);
+    this.tapBlockedUntil = Math.max(this.tapBlockedUntil, t + TAP_REARM_MS);
+    if (needNeutral) {
+      this.armed = false;
+      this.neutralCount = 0;
+    }
+    this.closeCount = 0;
+    this.history = [];
+  }
+
+  private stepPressed(actions: Action[], ratio: number, fp: Vec2, t: number): void {
+    const cfg = this.cfg;
+    this.openCount = ratio > cfg.pinchOpenRatio ? this.openCount + 1 : 0;
+
+    if (this.openCount >= cfg.releaseConfirmFrames) {
+      if (this.buttonDown) actions.push({ type: "leftUp" });
+      this.deferredPress = null;
+      this.buttonDown = false;
+      this.state = "pointing";
+      this.openCount = 0;
+      this.closeCount = 0;
+      this.settleUntil = t + cfg.releaseSettleMs;
+      this.settleMaxUntil = this.settleUntil + SETTLE_EXTRA_MS;
+      if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      this.history = [];
+      return;
+    }
+
+    if (this.state === "pinching") {
+      const from = this.pressFiltered ?? fp;
+      if (this.screenDist(fp, from) <= cfg.dragStartMargin) return; // clic: cursor inmóvil
+      this.state = "dragging";
+      if (this.deferredPress) {
+        actions.push({ type: "leftDown", x: this.deferredPress.x, y: this.deferredPress.y });
+        this.buttonDown = true;
+        this.deferredPress = null;
+      }
+      if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+    }
+
+    const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
+    this.emitMove(actions, target);
+  }
+
+  private stepScrolling(actions: Action[], f: HandFeatures, fp: Vec2, t: number, dt: number): void {
+    const cfg = this.cfg;
+    if (this.notFistCount >= cfg.scrollExitFrames) {
+      this.exitScroll(fp, t);
+      return;
+    }
+    if (!f.fist || !this.scrollLast || !this.scrollRest) return; // tolera un frame dudoso
+
+    const palm = this.palmFilter.filter(f.palmCenter.x, f.palmCenter.y, t);
+    const L = f.palmLength;
+    let dx = ((palm.x - this.scrollLast.x) * f.aspect) / L; // derecha = positivo
+    let dy = (palm.y - this.scrollLast.y) / L; // abajo = positivo
+    this.scrollLast = palm;
+    // zona muerta por frame: el temblor residual no desplaza la página
+    if (Math.abs(dx) < SCROLL_DEADBAND_PALMS) dx = 0;
+    if (Math.abs(dy) < SCROLL_DEADBAND_PALMS) dy = 0;
+
+    // Bloqueo de eje: el primer desplazamiento claro decide vertical u horizontal.
+    if (!this.scrollAxis) {
+      const tx = ((palm.x - this.scrollRest.x) * f.aspect) / L;
+      const ty = (palm.y - this.scrollRest.y) / L;
+      if (Math.hypot(tx, ty) < SCROLL_AXIS_LOCK_PALMS) return;
+      this.scrollAxis = cfg.scrollHorizontal && Math.abs(tx) > Math.abs(ty) * 1.3 ? "x" : "y";
+      // el recorrido hasta decidir el eje también cuenta
+      if (this.scrollAxis === "y") this.accY += this.wheelFromHand(ty);
+      else this.accX += this.wheelFromHand(-tx);
+    } else if (this.scrollAxis === "y") {
+      this.accY += this.wheelFromHand(dy);
+    } else {
+      this.accX += this.wheelFromHand(-dx);
+    }
+
+    // Velocidad para la inercia (EMA)
+    const k = 0.35;
+    const sec = dt / 1000;
+    this.velY = this.velY * (1 - k) + (this.scrollAxis === "y" ? this.wheelFromHand(dy) / sec : 0) * k;
+    this.velX = this.velX * (1 - k) + (this.scrollAxis === "x" ? this.wheelFromHand(-dx) / sec : 0) * k;
+
+    this.flushScroll(actions);
+  }
+
+  /**
+   * Mano → unidades de rueda. Por defecto el contenido sigue a la mano, como arrastrar una página
+   * en el celular: subir el puño baja por la página (rueda negativa).
+   */
+  private wheelFromHand(palmsDown: number): number {
+    const units = palmsDown * this.cfg.scrollNotchesPerPalm * 120;
+    return this.cfg.scrollInvert ? -units : units;
+  }
+
+  private flushScroll(actions: Action[]): void {
+    const dy = Math.trunc(this.accY);
+    if (dy !== 0) {
+      actions.push({ type: "scroll", delta: dy });
+      this.accY -= dy;
+    }
+    const dx = Math.trunc(this.accX);
+    if (dx !== 0) {
+      actions.push({ type: "hscroll", delta: dx });
+      this.accX -= dx;
+    }
+  }
+
+  private exitScroll(fp: Vec2, t: number): void {
+    const cfg = this.cfg;
+    const palmsPerSec = Math.hypot(this.velX, this.velY) / (cfg.scrollNotchesPerPalm * 120);
+    this.inertia =
+      cfg.scrollInertia && palmsPerSec > INERTIA_MIN_PALMS_PER_SEC ? { vy: this.velY, vx: this.velX } : null;
+    this.state = "pointing";
+    this.scrollRest = null;
+    this.scrollLast = null;
+    this.scrollAxis = null;
+    this.accX = this.accY = 0;
+    // Abrir el puño no debe producir clics: exigimos mano neutra y un breve bloqueo.
+    this.armed = false;
+    this.neutralCount = 0;
+    this.closeCount = 0;
+    this.pinchBlockedUntil = t + cfg.postScrollPinchBlockMs;
+    this.settleUntil = t + cfg.releaseSettleMs;
+    this.settleMaxUntil = this.settleUntil + SETTLE_EXTRA_MS;
+    if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+    this.history = [];
+    this.palmFilter.reset();
+  }
+
+  private emitInertia(actions: Action[], dt: number): void {
+    if (!this.inertia) return;
+    const sec = dt / 1000;
+    this.accY += this.inertia.vy * sec;
+    this.accX += this.inertia.vx * sec;
+    const decay = Math.exp(-dt / INERTIA_TAU_MS);
+    this.inertia.vy *= decay;
+    this.inertia.vx *= decay;
+    this.flushScroll(actions);
+    if (Math.hypot(this.inertia.vx, this.inertia.vy) < INERTIA_STOP_UNITS_PER_SEC) {
+      this.inertia = null;
+      this.accX = this.accY = 0;
+    }
+  }
+
+  // ───────────────────────────── utilidades ─────────────────────────────
+
+  private median(hist: number[], v: number): number {
+    hist.push(v);
+    if (hist.length > 3) hist.shift();
+    const s = [...hist].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  }
+
+  /**
+   * Punto de apuntado = nudillo del índice + tipWeight · (punta − nudillo). Cuando pulgar e
+   * índice se acercan, el vector del dedo se congela: curvar el índice para la pinza no mueve
+   * el cursor; solo lo mueve la mano.
+   */
+  private stablePointer(f: HandFeatures, ratio: number): Vec2 {
+    const w = Math.min(Math.max(this.cfg.tipWeight, 0), 1);
+    const near =
+      ratio < this.cfg.pinchApproachRatio ||
+      this.buttonDown ||
+      f.middlePinchRatio < this.cfg.pinchApproachRatio ||
+      f.curl.index > 0.55;
+    if (near && this.heldIndexVec) {
+      // mantener
+    } else if (!this.heldIndexVec) {
+      this.heldIndexVec = f.indexVec;
+    } else {
+      const k = 0.25;
+      this.heldIndexVec = {
+        x: this.heldIndexVec.x + (f.indexVec.x - this.heldIndexVec.x) * k,
+        y: this.heldIndexVec.y + (f.indexVec.y - this.heldIndexVec.y) * k,
+      };
+    }
+    const v = this.heldIndexVec;
+    return { x: f.indexMcp.x + v.x * w, y: f.indexMcp.y + v.y * w };
+  }
+
+  private constrain(p: Vec2): Vec2 {
+    return constrainToScreens(p, this.cfg.layout, this.cfg.monitorMode);
+  }
+
+  private releaseAndReset(actions: Action[]): void {
+    if (this.buttonDown) {
+      actions.push({ type: "leftUp" });
+      this.buttonDown = false;
+    }
+    this.armed = false;
+    this.neutralCount = 0;
+    this.closeCount = 0;
+    this.openCount = 0;
+    this.rightLatched = false;
+    this.rightOpenCount = 0;
+    this.ratioHist = [];
+    this.middleHist = [];
+    this.ringHist = [];
+    this.tap = null;
+    this.tapRelease = null;
+    this.pendingSnap = null;
+    this.deferredPress = null;
+    this.tapArmed = false;
+    this.tapArmCount = 0;
+    this.tapBlockedUntil = 0;
+    this.suspendUntil = 0;
+    this.fistCount = 0;
+    this.notFistCount = 0;
+    this.scrollRest = null;
+    this.scrollLast = null;
+    this.scrollAxis = null;
+    this.accX = this.accY = this.velX = this.velY = 0;
+    this.inertia = null;
+    this.offset = { x: 0, y: 0 };
+    this.prevFiltered = null;
+    this.pressFiltered = null;
+    this.history = [];
+    this.heldIndexVec = null;
+    this.settleUntil = 0;
+    this.settleMaxUntil = 0;
+    this.pinchBlockedUntil = 0;
+    this.lastT = null;
+    this.filter.reset();
+    this.palmFilter.reset();
+    if (this.state === "pinching" || this.state === "dragging" || this.state === "scrolling") {
+      this.state = "pointing";
+    }
+  }
+
+  private emitMove(actions: Action[], target: Vec2): void {
+    const c = this.cursor;
+    if (!c || Math.abs(c.x - target.x) > MOVE_EPSILON || Math.abs(c.y - target.y) > MOVE_EPSILON) {
+      actions.push({ type: "move", x: target.x, y: target.y });
+    }
+    this.cursor = target;
+  }
+
+  private record(t: number, p: Vec2, ratio: number): void {
+    this.history.push({ t, x: p.x, y: p.y, ratio });
+    const cutoff = t - HISTORY_MS;
+    while (this.history.length && this.history[0].t < cutoff) this.history.shift();
+  }
+
+  private positionAt(target: number): Vec2 | null {
+    const h = this.history;
+    if (!h.length) return null;
+    let best = h[h.length - 1];
+    for (const e of h) {
+      if (Math.abs(e.t - target) < Math.abs(best.t - target)) best = e;
+    }
+    return { x: best.x, y: best.y };
+  }
+
+  /**
+   * Posición del cursor justo antes de que pulgar e índice empezaran a acercarse.
+   * Si los dedos ya estaban cerca (pulgar apoyado), usa la de hace `pressLookbackMs`.
+   */
+  private stablePressPosition(t: number): Vec2 | null {
+    const h = this.history;
+    if (!h.length) return null;
+    const minT = t - this.cfg.pressMaxLookbackMs;
+    for (let i = h.length - 1; i >= 0; i--) {
+      if (h[i].t < minT) break;
+      if (h[i].ratio >= this.cfg.pinchApproachRatio) return { x: h[i].x, y: h[i].y };
+    }
+    return this.positionAt(t - this.cfg.pressLookbackMs);
+  }
+
+  private screenDist(a: Vec2, b: Vec2): number {
+    return Math.hypot((a.x - b.x) * this.cfg.layout.aspect, a.y - b.y);
+  }
+
+  private output(actions: Action[], f: HandFeatures | null, pointer?: Vec2, ratio?: number): EngineOutput {
+    return {
+      actions,
+      state: this.state,
+      cursor: this.cursor,
+      pointer: pointer ?? (f ? f.pointer : null),
+      pinchRatio: ratio ?? (f ? f.pinchRatio : null),
+      armed: this.armed,
+    };
+  }
+}

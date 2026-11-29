@@ -1,0 +1,234 @@
+// Puente con el proceso nativo (Rust). Fuera de Tauri (navegador, pruebas) usa un simulador
+// para poder desarrollar la interfaz sin Windows.
+
+import type { Action } from "../engine/types";
+
+export interface HotkeyStatus {
+  id: string;
+  label: string;
+  registered: boolean;
+  error: string | null;
+}
+
+export interface HotkeyOption {
+  id: string;
+  label: string;
+}
+
+export interface MonitorInfo {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  primary: boolean;
+  name: string;
+}
+
+export interface AppSnapshot {
+  enabled: boolean;
+  hotkey: HotkeyStatus;
+  hotkeyOptions: HotkeyOption[];
+  monitors: MonitorInfo[];
+  platformSupported: boolean;
+  logPath: string | null;
+  autostart: boolean;
+  launchedMinimized: boolean;
+}
+
+export interface HudMessage {
+  text: string;
+  tone: "info" | "ok" | "warn" | "active" | "paused";
+  overlay: boolean;
+}
+
+export interface Diagnostics {
+  stats: {
+    batches: number;
+    events: number;
+    injectionErrors: number;
+    watchdogReleases: number;
+    physicalDrops: number;
+    leftDown: boolean;
+  };
+  batchesPerSec: number;
+  uptimeSec: number;
+}
+
+export interface ControlStateEvent {
+  enabled: boolean;
+  source: "ui" | "tray" | "hotkey";
+}
+
+type Unlisten = () => void;
+
+export const isTauri =
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as object);
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+async function tauriListen<T>(event: string, cb: (payload: T) => void): Promise<Unlisten> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(event, (e) => cb(e.payload));
+}
+
+// ───────────────────────── simulador para navegador ─────────────────────────
+
+const mockBus = new EventTarget();
+const mock = {
+  enabled: false,
+  hotkey: {
+    id: "ctrl_alt_g",
+    label: "Ctrl + Alt + G",
+    registered: false,
+    error: "Modo navegador: el atajo global solo funciona en la app de Windows.",
+  } as HotkeyStatus,
+  batches: 0,
+  actions: [] as Action[],
+};
+
+function mockSnapshot(): AppSnapshot {
+  const dpr = window.devicePixelRatio || 1;
+  return {
+    enabled: mock.enabled,
+    hotkey: mock.hotkey,
+    hotkeyOptions: [
+      { id: "ctrl_alt_g", label: "Ctrl + Alt + G" },
+      { id: "ctrl_shift_g", label: "Ctrl + Shift + G" },
+    ],
+    monitors: [{ x: 0, y: 0, w: window.screen.width * dpr, h: window.screen.height * dpr, primary: true, name: "DISPLAY1" }],
+    platformSupported: false,
+    logPath: null,
+    autostart: false,
+    launchedMinimized: false,
+  };
+}
+
+// Las pruebas automatizadas en navegador leen lo que habría ejecutado Rust.
+(globalThis as unknown as { __gpMock: typeof mock }).__gpMock = mock;
+
+// ─────────────────────────────── API ───────────────────────────────
+
+export const native = {
+  executeActions(actions: Action[]): Promise<void> {
+    if (!isTauri) {
+      mock.batches++;
+      if (actions.length) mock.actions.push(...actions);
+      for (const a of actions) {
+        if (a.type === "mediaToggle" || a.type === "fullscreenToggle") {
+          const text = a.type === "mediaToggle" ? "Aplauso detectado" : "Marco detectado";
+          mockBus.dispatchEvent(new CustomEvent<HudMessage>("hud", { detail: { text, tone: "ok", overlay: true } }));
+        }
+      }
+      if (mock.actions.length > 2000) mock.actions.splice(0, mock.actions.length - 2000);
+      return Promise.resolve();
+    }
+    return tauriInvoke("execute_actions", { actions });
+  },
+
+  setControlEnabled(enabled: boolean): Promise<AppSnapshot> {
+    if (!isTauri) {
+      mock.enabled = enabled;
+      mockBus.dispatchEvent(
+        new CustomEvent<ControlStateEvent>("control-state", { detail: { enabled, source: "ui" } }),
+      );
+      return Promise.resolve(mockSnapshot());
+    }
+    return tauriInvoke("set_control_enabled", { enabled });
+  },
+
+  getAppState(): Promise<AppSnapshot> {
+    return isTauri ? tauriInvoke("get_app_state") : Promise.resolve(mockSnapshot());
+  },
+
+  setHotkey(id: string): Promise<HotkeyStatus> {
+    if (!isTauri) return Promise.resolve(mock.hotkey);
+    return tauriInvoke("set_hotkey", { id });
+  },
+
+  releaseAll(): Promise<void> {
+    return isTauri ? tauriInvoke("release_all") : Promise.resolve();
+  },
+
+  hideToTray(): Promise<void> {
+    return isTauri ? tauriInvoke("hide_to_tray") : Promise.resolve();
+  },
+
+  quitApp(): Promise<void> {
+    if (!isTauri) {
+      mockBus.dispatchEvent(new Event("app-quitting"));
+      return Promise.resolve();
+    }
+    return tauriInvoke("quit_app");
+  },
+
+  logDiagnostic(line: string): Promise<void> {
+    if (!isTauri) {
+      console.debug("[diagnóstico]", line);
+      return Promise.resolve();
+    }
+    return tauriInvoke("log_diagnostic", { line });
+  },
+
+  getDiagnostics(): Promise<Diagnostics | null> {
+    return isTauri ? tauriInvoke("get_diagnostics") : Promise.resolve(null);
+  },
+
+  onControlState(cb: (e: ControlStateEvent) => void): Promise<Unlisten> {
+    if (!isTauri) {
+      const h = (e: Event) => cb((e as CustomEvent<ControlStateEvent>).detail);
+      mockBus.addEventListener("control-state", h);
+      return Promise.resolve(() => mockBus.removeEventListener("control-state", h));
+    }
+    return tauriListen<ControlStateEvent>("control-state", cb);
+  },
+
+  onAppQuitting(cb: () => void): Promise<Unlisten> {
+    if (!isTauri) {
+      mockBus.addEventListener("app-quitting", cb);
+      return Promise.resolve(() => mockBus.removeEventListener("app-quitting", cb));
+    }
+    return tauriListen<null>("app-quitting", () => cb());
+  },
+
+  onWindowVisibility(cb: (visible: boolean) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<boolean>("window-visibility", cb);
+  },
+
+  onMonitorsChanged(cb: (m: MonitorInfo[]) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<MonitorInfo[]>("monitors-changed", cb);
+  },
+
+  onHud(cb: (m: HudMessage) => void): Promise<Unlisten> {
+    if (!isTauri) {
+      const h = (e: Event) => cb((e as CustomEvent<HudMessage>).detail);
+      mockBus.addEventListener("hud", h);
+      return Promise.resolve(() => mockBus.removeEventListener("hud", h));
+    }
+    return tauriListen<HudMessage>("hud", cb);
+  },
+
+  hudMessage(text: string, tone: HudMessage["tone"] = "info"): Promise<void> {
+    if (!isTauri) {
+      mockBus.dispatchEvent(new CustomEvent<HudMessage>("hud", { detail: { text, tone, overlay: true } }));
+      return Promise.resolve();
+    }
+    return tauriInvoke("hud_message", { text, tone });
+  },
+
+  setPhysicalPriority(on: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_physical_priority", { on }) : Promise.resolve();
+  },
+
+  setHudEnabled(on: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_hud_enabled", { on }) : Promise.resolve();
+  },
+
+  setAutostart(on: boolean): Promise<boolean> {
+    return isTauri ? tauriInvoke("set_autostart", { on }) : Promise.resolve(false);
+  },
+};

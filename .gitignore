@@ -1,0 +1,15 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/crates/*/target/
+src-tauri/gen/
+*.log
+# Copiados por scripts/prepare-mediapipe.mjs desde node_modules
+public/mediapipe/wasm/
+public/mediapipe/hand_landmarker.task
+src-tauri/crates/input-exec/Cargo.lock
+# Binarios generados (npm run app:build)
+instalador/
+# Config local de Claude Code (permisos personales)
+.claude/settings.local.json
+.claude/worktrees/

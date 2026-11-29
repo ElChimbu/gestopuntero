@@ -1,0 +1,137 @@
+import type { CalibrationRect, ClickMode, MonitorMode } from "../engine/types";
+import type { ControlHand } from "./protocol";
+
+// Persistencia local (localStorage del WebView, guardado en el perfil de la app).
+
+export interface Settings {
+  cameraId: string | null;
+  smoothing: number;
+  pinchClose: number;
+  /** 0 = apuntar con el nudillo, 1 = con la punta del índice */
+  tipWeight: number;
+  scrollSpeed: number;
+  scrollInvert: boolean;
+  scrollHorizontal: boolean;
+  scrollInertia: boolean;
+  clickMode: ClickMode;
+  middleClick: boolean;
+  rightClick: boolean;
+  clap: boolean;
+  /** detectar el aplauso también por sonido */
+  clapMic: boolean;
+  frame: boolean;
+  controlHand: ControlHand;
+  monitorMode: MonitorMode;
+  physicalPriority: boolean;
+  hud: boolean;
+  autoEnable: boolean;
+}
+
+const KEY = "gp.settings.v1";
+const CAL_PREFIX = "gp.calibration.v1.";
+
+export const DEFAULT_SETTINGS: Settings = {
+  cameraId: null,
+  smoothing: 0.55,
+  pinchClose: 0.32,
+  tipWeight: 0.2,
+  scrollSpeed: 8,
+  scrollInvert: false,
+  scrollHorizontal: true,
+  scrollInertia: true,
+  clickMode: "both",
+  middleClick: true,
+  rightClick: true,
+  clap: true,
+  clapMic: true,
+  frame: true,
+  controlHand: "auto",
+  monitorMode: "all",
+  physicalPriority: true,
+  hud: true,
+  autoEnable: false,
+};
+
+function safeGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* sin almacenamiento: se usa la configuración en memoria */
+  }
+}
+
+export function loadSettings(): Settings {
+  const raw = safeGet(KEY);
+  if (!raw) return { ...DEFAULT_SETTINGS };
+  try {
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(s: Settings): void {
+  safeSet(KEY, JSON.stringify(s));
+}
+
+export interface StoredCalibration {
+  rect: CalibrationRect;
+  savedAt: number;
+  cameraLabel: string;
+  /** ancho/alto de la imagen al calibrar (las calibraciones viejas no lo tienen) */
+  aspect?: number;
+}
+
+/** Nombre corto de una proporción: 4:3, 16:9… */
+export function aspectName(a: number): string {
+  const known: [number, string][] = [[4 / 3, "4:3"], [16 / 9, "16:9"], [16 / 10, "16:10"], [1, "1:1"], [3 / 2, "3:2"]];
+  const hit = known.find(([v]) => Math.abs(v - a) / v < 0.02);
+  return hit ? hit[1] : a.toFixed(2);
+}
+
+/**
+ * ¿La imagen actual tiene otra proporción que la de la calibración? Si la cámara pasó de 4:3 a
+ * 16:9 (por ejemplo porque otra app la configuró), el alcance guardado ya no coincide.
+ */
+export function aspectMismatch(cal: StoredCalibration | null, current: number | null): boolean {
+  if (!cal?.aspect || !current) return false;
+  return Math.abs(cal.aspect - current) / current > 0.03;
+}
+
+/** Clave por cámara: el deviceId es estable para la app; la etiqueta es el respaldo. */
+function camKey(deviceId: string | null, label: string): string {
+  return CAL_PREFIX + (deviceId || "label:" + label);
+}
+
+export function loadCalibration(deviceId: string | null, label: string): StoredCalibration | null {
+  const raw = safeGet(camKey(deviceId, label)) ?? safeGet(camKey(null, label));
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as StoredCalibration;
+    const r = c.rect;
+    if (r && r.right - r.left > 0.02 && r.bottom - r.top > 0.02) return c;
+  } catch {
+    /* ignorar */
+  }
+  return null;
+}
+
+export function saveCalibration(
+  deviceId: string | null,
+  label: string,
+  rect: CalibrationRect,
+  aspect: number | null,
+): StoredCalibration {
+  const c: StoredCalibration = { rect, savedAt: Date.now(), cameraLabel: label, aspect: aspect ?? undefined };
+  safeSet(camKey(deviceId, label), JSON.stringify(c));
+  if (label) safeSet(camKey(null, label), JSON.stringify(c));
+  return c;
+}
