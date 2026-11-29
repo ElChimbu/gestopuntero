@@ -36,6 +36,7 @@ class Harness {
 const of = (a: Action[], type: Action["type"]) => a.filter((x) => x.type === type);
 
 describe("deslizar con dos dedos", () => {
+  // Deslizar viene apagado por defecto: estas pruebas lo activan explícitamente.
   it("la pose de dos dedos se reconoce", () => {
     const f = computeFeatures(synthHand({ x: 0.5, y: 0.5, ...V }), 0.2)!;
     expect(f.vPose).toBe(true);
@@ -44,7 +45,7 @@ describe("deslizar con dos dedos", () => {
   });
 
   it("un movimiento rápido hacia la derecha cambia de pestaña una vez y el cursor no se mueve", () => {
-    const h = new Harness();
+    const h = new Harness({ swipe: true });
     h.hand({ x: 0.6, y: 0.5 }, 12); // apuntando, mano neutra
     h.hand({ x: 0.6, y: 0.5, ...V }, 3);
     // la mano del usuario va hacia SU derecha: en la imagen sin espejar, x baja
@@ -62,7 +63,7 @@ describe("deslizar con dos dedos", () => {
   });
 
   it("quedarse quieto con la pose permite volver a deslizar sin soltarla", () => {
-    const h = new Harness({ swipeTarget: "desktops" });
+    const h = new Harness({ swipe: true, swipeTarget: "desktops" });
     h.hand({ x: 0.6, y: 0.5 }, 12);
     h.hand({ x: 0.6, y: 0.5, ...V }, 3);
     h.move(0.6, 0.4, 6, V);
@@ -72,10 +73,18 @@ describe("deslizar con dos dedos", () => {
   });
 
   it("un movimiento lento no desliza", () => {
-    const h = new Harness();
+    const h = new Harness({ swipe: true });
     h.hand({ x: 0.6, y: 0.5 }, 12);
     h.hand({ x: 0.6, y: 0.5, ...V }, 3);
     expect(of(h.move(0.6, 0.4, 45, V), "swipe")).toHaveLength(0);
+  });
+
+  it("por defecto viene apagado: la pose de dos dedos apunta", () => {
+    const h = new Harness();
+    h.hand({ x: 0.6, y: 0.5 }, 12);
+    const out = h.move(0.6, 0.4, 6, V);
+    expect(of(out, "swipe")).toHaveLength(0);
+    expect(of(out, "move").length).toBeGreaterThan(0);
   });
 
   it("desactivado, la pose de dos dedos apunta como siempre", () => {
@@ -87,14 +96,14 @@ describe("deslizar con dos dedos", () => {
   });
 
   it("la «V» con el pulgar sobre el anular no hace clic derecho", () => {
-    const h = new Harness();
+    const h = new Harness({ swipe: true });
     h.hand({ x: 0.5, y: 0.5 }, 12);
     h.hand({ x: 0.5, y: 0.5, ...V, ringPinch: 0.15 }, 10);
     expect(of(h.log, "rightClick")).toHaveLength(0);
   });
 
   it("un clic central sigue funcionando aunque el medio quede extendido al soltar", () => {
-    const h = new Harness();
+    const h = new Harness({ swipe: true });
     h.hand({ x: 0.5, y: 0.5 }, 12);
     h.hand({ x: 0.5, y: 0.5, middlePinch: 0.15 }, 4);
     h.hand({ x: 0.5, y: 0.5, ...V }, 8);

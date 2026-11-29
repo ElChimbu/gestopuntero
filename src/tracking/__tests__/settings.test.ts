@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { aspectMismatch, aspectName } from "../settings";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { aspectMismatch, aspectName, DEFAULT_SETTINGS, loadSettings } from "../settings";
+import { DEFAULT_CONFIG } from "../../engine/types";
 
 const cal = (aspect?: number) => ({ rect: { left: 0.3, top: 0.3, right: 0.7, bottom: 0.7 }, savedAt: 0, cameraLabel: "c", aspect });
 
@@ -17,5 +18,30 @@ describe("calibración y proporción de la imagen", () => {
   it("las calibraciones viejas sin proporción se siguen usando", () => {
     expect(aspectMismatch(cal(undefined), 16 / 9)).toBe(false);
     expect(aspectMismatch(null, 16 / 9)).toBe(false);
+  });
+});
+
+describe("deslizar con dos dedos: apagado por defecto", () => {
+  const fakeStorage = (data: Record<string, string>) => ({
+    getItem: (k: string) => data[k] ?? null,
+    setItem: (k: string, v: string) => void (data[k] = v),
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("los valores por defecto del motor y de los ajustes coinciden: apagado", () => {
+    expect(DEFAULT_SETTINGS.swipe).toBe(false);
+    expect(DEFAULT_CONFIG.swipe).toBe(false);
+  });
+
+  it("una configuración guardada vieja sin el campo queda apagada", () => {
+    const old = { ...DEFAULT_SETTINGS } as Partial<typeof DEFAULT_SETTINGS>;
+    delete old.swipe;
+    vi.stubGlobal("localStorage", fakeStorage({ "gp.settings.v1": JSON.stringify(old) }));
+    expect(loadSettings().swipe).toBe(false);
+  });
+
+  it("si el usuario lo había activado, se respeta", () => {
+    vi.stubGlobal("localStorage", fakeStorage({ "gp.settings.v1": JSON.stringify({ ...DEFAULT_SETTINGS, swipe: true }) }));
+    expect(loadSettings().swipe).toBe(true);
   });
 });

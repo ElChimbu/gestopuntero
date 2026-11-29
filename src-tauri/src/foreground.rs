@@ -1,15 +1,15 @@
 //! App al frente (para los perfiles por aplicación). Se consulta cada 0,4 s, que es barato
-//! (GetForegroundWindow + nombre del proceso solo cuando cambia la ventana), y se avisa al cambiar.
+//! (GetForegroundWindow + nombre del proceso en cada consulta), y se avisa solo al cambiar.
+//! No se lee el título de la ventana: no hace falta y puede ser dato sensible.
 
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForegroundApp {
-    /// nombre del ejecutable sin «.exe», en minúsculas («chrome», «excel», «steam»…)
+    /// nombre del ejecutable sin «.exe», en minúsculas («chrome», «excel», «steam»…).
+    /// Vacío si no se pudo averiguar (proceso protegido o ya cerrado): app desconocida.
     pub exe: String,
-    /// título de la ventana (para mostrar)
-    pub title: String,
     /// es la ventana de GestoPuntero
     pub own: bool,
 }
@@ -44,18 +44,19 @@ pub fn process_name(pid: u32) -> Option<String> {
 
 #[cfg(windows)]
 pub fn current() -> Option<ForegroundApp> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_null() {
+            // sin ventana al frente (transición entre ventanas): no es un cambio de app
             return None;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        let exe = process_name(pid)?;
-        let mut buf = [0u16; 256];
-        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
-        Some(ForegroundApp { exe, title: String::from_utf16_lossy(&buf[..n]), own: pid == std::process::id() })
+        // Si no se puede leer el proceso igual se avisa (exe vacío): si no, quedaría aplicado
+        // el perfil de la app anterior (por ejemplo «pausar gestos»).
+        let exe = process_name(pid).unwrap_or_default();
+        Some(ForegroundApp { exe, own: pid == std::process::id() })
     }
 }
 
@@ -64,7 +65,7 @@ pub fn current() -> Option<ForegroundApp> {
     None
 }
 
-/// Avisa cada vez que cambia la app al frente (no cuando solo cambia el título).
+/// Avisa cada vez que cambia la app al frente (no cuando solo cambia de ventana dentro de la misma app).
 pub fn watch<F: Fn(ForegroundApp) + Send + 'static>(on_change: F) {
     std::thread::Builder::new()
         .name("foreground".into())

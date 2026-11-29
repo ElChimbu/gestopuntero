@@ -391,6 +391,36 @@ mod tests {
     }
 
     #[test]
+    fn durante_la_cesion_se_descartan_zoom_y_atajos_pero_pasa_el_leftup() {
+        let rec = Recorder::default();
+        let physical = Arc::new(PhysicalActivity::default());
+        let ex = Executor::spawn_with(
+            rec.clone(),
+            ExecutorConfig { physical_grace: Duration::from_secs(5), ..Default::default() },
+            ExecutorHooks { physical: Some(physical.clone()), ..Default::default() },
+        );
+        ex.set_enabled(true);
+        ex.submit(vec![LeftDown { x: 0.5, y: 0.5 }]);
+        settle();
+        physical.mark();
+        ex.submit(vec![
+            Zoom { steps: 1 },
+            Swipe { dir: crate::SwipeDir::Right, target: crate::SwipeTarget::Tabs },
+            LeftUp,
+            Zoom { steps: -1 },
+        ]);
+        settle();
+        // LeftDown original y el LeftUp (por la toma del mouse); nada de Ctrl+rueda ni teclas.
+        let got = rec.take();
+        assert_eq!(got, vec![InputEvent::LeftDown { x: 0.5, y: 0.5 }, InputEvent::LeftUp]);
+        assert!(ex.stats().physical_drops >= 2);
+        // un LeftUp que llega en el lote durante la cesión también pasa
+        let ev = [InputEvent::CtrlWheel(120), InputEvent::Keys(crate::Shortcut::Back), InputEvent::LeftUp];
+        let kept: Vec<InputEvent> = ev.into_iter().filter(|e| !e.is_pointer()).collect();
+        assert_eq!(kept, vec![InputEvent::LeftUp]);
+    }
+
+    #[test]
     fn las_acciones_de_sistema_llegan_en_orden() {
         let rec = Recorder::default();
         let got = Arc::new(Mutex::new(Vec::new()));

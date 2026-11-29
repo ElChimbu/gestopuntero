@@ -24,7 +24,10 @@ export class DwellClicker {
     this.progress = 0;
   }
 
-  /** El cursor no está libre (pinza, scroll, gesto en curso): se corta la cuenta. */
+  /**
+   * Corta la cuenta sin desarmar. Ojo: si el cursor queda quieto después, vuelve a contar sin
+   * moverse; para un gesto que congela el cursor (scroll, deslizar, dos manos) usá `reset`.
+   */
   cancel(): void {
     this.anchor = null;
     this.progress = 0;

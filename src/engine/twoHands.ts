@@ -5,7 +5,8 @@ import type { Action, Vec2 } from "./types";
  * Gestos con las dos manos:
  *  - Aplauso → `mediaToggle` (pausar/reanudar la multimedia).
  *  - Marco (dos "L" en diagonal, como encuadrar una foto) → `fullscreenToggle`.
- *  - Zoom: los dos puños cerrados; separarlos acerca y juntarlos aleja → `zoom` (Ctrl + rueda).
+ *  - Zoom: los dos puños cerrados a la vez (no un puño que ya estaba haciendo scroll o en reposo);
+ *    separarlos acerca y juntarlos aleja → `zoom` (Ctrl + rueda, a lo sumo dos pasos por cuadro).
  *    Con puños y no con pinzas: una pinza de la mano que controla ya presiona el botón.
  *
  * El aplauso es un movimiento muy rápido: a 30 fps la cámara ve dos o tres cuadros borrosos y
@@ -32,6 +33,10 @@ export interface TwoHandConfig {
   zoomStepLn: number;
   /** los dos puños tienen que verse este tiempo antes de empezar */
   zoomHoldMs: number;
+  /** para empezar el zoom, el segundo puño se cierra a lo sumo esto después del primero */
+  zoomPairWindowMs: number;
+  /** tope de pasos de zoom por cuadro */
+  zoomMaxStepsPerFrame: number;
 }
 
 export const DEFAULT_TWO_HAND: TwoHandConfig = {
@@ -48,6 +53,8 @@ export const DEFAULT_TWO_HAND: TwoHandConfig = {
   zoom: true,
   zoomStepLn: 0.1,
   zoomHoldMs: 150,
+  zoomPairWindowMs: 300,
+  zoomMaxStepsPerFrame: 2,
 };
 
 interface PairSample {
@@ -81,6 +88,7 @@ export class TwoHandGestures {
   private zoomSince: number | null = null;
   private zoomRef: number | null = null;
   private zoomLastSeen = -Infinity;
+  private firstFistAt: number | null = null;
   /** pasos de zoom enviados en el gesto actual (para la práctica y el diagnóstico) */
   zoomSteps = 0;
 
@@ -120,11 +128,13 @@ export class TwoHandGestures {
   /**
    * @param snapAt momento del último chasquido de la mano que controla (para no confundirlo
    *               con un aplauso: los dos suenan).
+   * @param scrolling la mano que controla está haciendo scroll con el puño: no arranca el zoom.
    */
   update(
     hands: HandFeatures[],
     t: number,
     snapAt = -Infinity,
+    scrolling = false,
   ): { actions: Action[]; events: TwoHandEvent[]; busy: boolean } {
     const actions: Action[] = [];
     const events: TwoHandEvent[] = [];
@@ -184,7 +194,7 @@ export class TwoHandGestures {
       this.updateFrame(hands, t, actions, events);
       if (hands.length >= 2 && hands[0].lPose && hands[1].lPose) busy = true; // armando el marco
     }
-    if (cfg.zoom && this.updateZoom(hands, t, actions, events)) busy = true;
+    if (cfg.zoom && this.updateZoom(hands, t, actions, events, scrolling)) busy = true;
     if (actions.some((a) => a.type !== "zoom")) this.busyUntil = t + 400;
     return { actions, events, busy: busy || t < this.busyUntil };
   }
@@ -212,8 +222,20 @@ export class TwoHandGestures {
   }
 
   /** Devuelve true mientras los dos puños están cerrados (el puntero espera). */
-  private updateZoom(hands: HandFeatures[], t: number, actions: Action[], events: TwoHandEvent[]): boolean {
+  private updateZoom(
+    hands: HandFeatures[],
+    t: number,
+    actions: Action[],
+    events: TwoHandEvent[],
+    scrolling: boolean,
+  ): boolean {
     const cfg = this.cfg;
+    let fists = 0;
+    for (let i = 0; i < hands.length; i++) if (hands[i].fist) fists++;
+    // Cuándo apareció el primer puño de esta tanda: un puño que ya estaba cerrado (en reposo o
+    // haciendo scroll) no arranca el zoom cuando se cierra el otro.
+    if (fists === 0) this.firstFistAt = null;
+    else this.firstFistAt ??= t;
     const both = hands.length >= 2 && hands[0].fist && hands[1].fist;
     if (!both) {
       // un par de cuadros dudosos no cortan el gesto
@@ -221,6 +243,11 @@ export class TwoHandGestures {
       this.zoomSince = null;
       this.zoomRef = null;
       return false;
+    }
+    if (this.zoomRef === null && this.zoomSince === null) {
+      // Para empezar, los dos puños se cierran casi juntos y no hay un scroll en curso.
+      const late = this.firstFistAt !== null && t - this.firstFistAt > cfg.zoomPairWindowMs;
+      if (scrolling || late) return false;
     }
     this.zoomLastSeen = t;
     const [a, b] = hands;
@@ -235,7 +262,10 @@ export class TwoHandGestures {
       }
       return true;
     }
-    const steps = Math.trunc((ln - this.zoomRef) / cfg.zoomStepLn);
+    const raw = Math.trunc((ln - this.zoomRef) / cfg.zoomStepLn);
+    // Tope por cuadro: un salto de la detección no manda una ráfaga de Ctrl + rueda. La referencia
+    // avanza solo lo enviado y el resto se recupera en los cuadros siguientes si la distancia sigue.
+    const steps = Math.max(-cfg.zoomMaxStepsPerFrame, Math.min(cfg.zoomMaxStepsPerFrame, raw));
     if (steps !== 0) {
       actions.push({ type: "zoom", steps });
       this.zoomRef += steps * cfg.zoomStepLn;

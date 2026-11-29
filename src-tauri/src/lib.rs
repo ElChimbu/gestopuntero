@@ -486,8 +486,10 @@ fn build_dwell(app: &tauri::App) -> tauri::Result<()> {
 }
 
 /// Avance del clic por permanencia (0..1). Centra el anillo en el cursor real.
+/// Síncrono a propósito: no bloquea (GetCursorPos + mover y emitir a la ventana del anillo) y así
+/// las invocaciones se atienden en orden; siendo `async` podían reordenarse y dejar el anillo dibujado.
 #[tauri::command]
-async fn dwell_indicator(progress: f64, app: AppHandle) {
+fn dwell_indicator(progress: f64, app: AppHandle) {
     let Some(w) = app.get_webview_window(DWELL_WINDOW) else { return };
     let p = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
     #[cfg(windows)]

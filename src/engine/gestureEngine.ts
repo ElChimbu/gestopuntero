@@ -12,8 +12,21 @@ import {
   EngineOutput,
   EngineState,
   HandFrame,
+  ScreenLayout,
   Vec2,
 } from "./types";
+
+/** Comparación estructural de dos disposiciones de monitores. */
+function sameLayout(a: ScreenLayout, b: ScreenLayout): boolean {
+  if (a === b) return true;
+  if (a.aspect !== b.aspect || a.primary !== b.primary || a.monitors.length !== b.monitors.length) return false;
+  for (let i = 0; i < a.monitors.length; i++) {
+    const m = a.monitors[i];
+    const n = b.monitors[i];
+    if (m.x !== n.x || m.y !== n.y || m.w !== n.w || m.h !== n.h) return false;
+  }
+  return true;
+}
 
 interface HistoryEntry {
   t: number;
@@ -106,6 +119,8 @@ export class GestureEngine {
   // scroll con el puño
   private fistCount = 0;
   private notFistCount = 0;
+  /** el puño quedó cerrado tras un gesto de dos manos (zoom): no es scroll hasta abrir la mano */
+  private fistBlocked = false;
   private scrollRest: Vec2 | null = null;
   private scrollLast: Vec2 | null = null;
   private scrollAxis: "x" | "y" | null = null;
@@ -138,13 +153,25 @@ export class GestureEngine {
     return this.state;
   }
 
+  /**
+   * ¿Hay un scroll con el puño en curso (ya eligió eje y mueve la página)? Mientras tanto un puño
+   * de la otra mano no arranca el zoom.
+   */
+  get scrollActive(): boolean {
+    return this.state === "scrolling" && this.scrollAxis !== null;
+  }
+
   /** Momento del último chasquido reconocido (para no confundirlo con un aplauso). */
   get lastSnapAt(): number {
     return this.snapAt;
   }
 
   setConfig(partial: Partial<EngineConfig>): void {
-    const layoutChanged = partial.layout !== undefined || partial.monitorMode !== undefined;
+    // Solo si cambian de verdad: el worker reenvía la configuración entera (por ejemplo al cambiar
+    // la app al frente) y reiniciar el filtro en medio de una pinza la vuelve arrastre.
+    const layoutChanged =
+      (partial.layout !== undefined && !sameLayout(partial.layout, this.cfg.layout)) ||
+      (partial.monitorMode !== undefined && partial.monitorMode !== this.cfg.monitorMode);
     this.cfg = { ...this.cfg, ...partial };
     const f = smoothingToFilter(this.cfg.smoothing);
     this.filter.configure(f.minCutoff, f.beta);
@@ -251,6 +278,7 @@ export class GestureEngine {
     } else {
       this.notFistCount++;
       this.fistCount = 0;
+      if (this.notFistCount >= this.cfg.scrollExitFrames) this.fistBlocked = false;
     }
 
     if (this.state === "scrolling" && tMs < this.suspendUntil) {
@@ -261,13 +289,21 @@ export class GestureEngine {
 
     if (this.state === "pointing" && tMs < this.suspendUntil) {
       // Gesto de dos manos en curso: cursor quieto, sin clics.
-      this.dwell.cancel();
+      this.dwell.reset(this.cursor);
       this.inertia = null;
       this.swipe.reset();
       this.closeCount = 0;
       this.tap = null;
       this.tapRelease = null;
       this.pendingSnap = null;
+      if (features.fist) {
+        // Puño de la mano que controla dentro de un zoom: al terminar, abrirlo no es una pinza
+        // ni un scroll. Hace falta mano neutra (como al salir del scroll).
+        this.armed = false;
+        this.neutralCount = 0;
+        this.fistBlocked = true;
+        this.pinchBlockedUntil = Math.max(this.pinchBlockedUntil, this.suspendUntil + this.cfg.postScrollPinchBlockMs);
+      }
       this.holdCursor(fp, tMs, ratio);
       this.prevFiltered = fp;
       return this.output(actions, features, pointer, ratio);
@@ -281,7 +317,7 @@ export class GestureEngine {
       const dir = this.swipe.update(features, tMs);
       if (this.swipe.active) {
         if (dir) actions.push({ type: "swipe", dir, target: this.cfg.swipeTarget });
-        this.dwell.cancel();
+        this.dwell.reset(this.cursor);
         this.inertia = null;
         this.closeCount = 0;
         this.tap = null;
@@ -331,7 +367,7 @@ export class GestureEngine {
     const cfg = this.cfg;
 
     // Puño cerrado: agarrar y arrastrar = scroll.
-    if (this.fistCount >= cfg.scrollEnterFrames) {
+    if (this.fistCount >= cfg.scrollEnterFrames && !this.fistBlocked) {
       this.inertia = null;
       this.tap = null;
       this.tapRelease = null;
@@ -524,7 +560,9 @@ export class GestureEngine {
       return;
     }
     if (!this.cfg.dwellClick || this.state !== "pointing" || tapBusy || !this.cursor) {
-      this.dwell.cancel();
+      // Desarmado, no solo cortado: al terminar el otro gesto el cursor queda quieto y no tiene
+      // que hacer clic solo; la permanencia vuelve a contar recién cuando el cursor se mueva.
+      this.dwell.reset(this.cursor);
       return;
     }
     const pos = this.dwell.update(this.cursor, t, this.cfg.dwellMs, this.cfg.dwellRadius);
@@ -759,6 +797,7 @@ export class GestureEngine {
     this.dwell.reset(this.cursor);
     this.fistCount = 0;
     this.notFistCount = 0;
+    this.fistBlocked = false;
     this.scrollRest = null;
     this.scrollLast = null;
     this.scrollAxis = null;

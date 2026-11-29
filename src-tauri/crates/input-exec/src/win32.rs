@@ -95,6 +95,12 @@ impl Injector for SendInputInjector {
         if sent as usize == inputs.len() {
             Ok(())
         } else {
+            // Si se cortó en medio de un atajo, un modificador puede haber quedado apretado.
+            let has_keys = events.iter().any(|e| matches!(e, InputEvent::Keys(_) | InputEvent::CtrlWheel(_)));
+            if has_keys {
+                let ups = [key(VK_CONTROL, true), key(VK_SHIFT, true), key(VK_LWIN, true)];
+                unsafe { SendInput(ups.len() as u32, ups.as_ptr(), size_of::<INPUT>() as i32) };
+            }
             Err(format!(
                 "SendInput insertó {sent} de {} eventos (¿ventana con privilegios de administrador?)",
                 inputs.len()

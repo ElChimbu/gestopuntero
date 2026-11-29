@@ -41,10 +41,11 @@ pub enum InputEvent {
 }
 
 impl InputEvent {
-    /// Eventos que posicionan o presionan (se descartan si el usuario usa el mouse físico).
+    /// Eventos que se descartan mientras los gestos ceden el control al mouse físico: todo menos
+    /// `LeftUp` (soltar nunca molesta). Zoom y atajos también: con el mouse en la mano, un Ctrl o
+    /// un Ctrl+Tab inyectado altera lo que el usuario está haciendo.
     pub fn is_pointer(&self) -> bool {
-        // Zoom y atajos son gestos deliberados, sin posición: no compiten con el mouse físico.
-        !matches!(self, InputEvent::LeftUp | InputEvent::CtrlWheel(_) | InputEvent::Keys(_))
+        !matches!(self, InputEvent::LeftUp)
     }
 }
 
@@ -276,8 +277,10 @@ mod tests {
                 InputEvent::Keys(Shortcut::Back),
             ]
         );
-        assert!(!InputEvent::CtrlWheel(120).is_pointer());
-        assert!(!InputEvent::Keys(Shortcut::NextTab).is_pointer());
+        // durante la cesión al mouse físico solo pasa LeftUp
+        assert!(InputEvent::CtrlWheel(120).is_pointer());
+        assert!(InputEvent::Keys(Shortcut::NextTab).is_pointer());
+        assert!(!InputEvent::LeftUp.is_pointer());
     }
 
     #[test]

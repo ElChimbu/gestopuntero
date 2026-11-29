@@ -142,7 +142,7 @@ export interface EngineConfig {
   middleClick: boolean;
   /** pulgar + anular = clic derecho */
   rightClick: boolean;
-  /** índice y medio extendidos + movimiento rápido de costado = deslizar */
+  /** índice y medio extendidos + movimiento rápido de costado = deslizar (apagado por defecto) */
   swipe: boolean;
   swipeTarget: SwipeTarget;
   /** clic por permanencia: cursor quieto `dwellMs` = clic */
@@ -178,7 +178,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   clickMode: "both",
   middleClick: true,
   rightClick: true,
-  swipe: true,
+  swipe: false,
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,

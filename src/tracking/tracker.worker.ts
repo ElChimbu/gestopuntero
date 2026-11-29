@@ -229,7 +229,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   let twoActions: Action[] = [];
   let events: TwoHandEvent[] = [];
   if (enabled) {
-    const two = twoHands.update(feats, t, engine.lastSnapAt);
+    const two = twoHands.update(feats, t, engine.lastSnapAt, engine.scrollActive);
     if (two.busy) engine.suspend(t + 150);
     // Un gesto de dos manos con el botón presionado podría soltar algo donde no se quería.
     if (!engine.isButtonDown) {

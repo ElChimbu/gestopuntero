@@ -45,9 +45,10 @@ const FRIENDLY: Record<string, string> = {
   notepad: "Bloc de notas",
 };
 
+/** Nombre para mostrar. `exe` vacío: el nativo no pudo leer el proceso (app desconocida). */
 export function appName(exe: string): string {
   const k = exe.toLowerCase();
-  return FRIENDLY[k] ?? (k ? k[0].toUpperCase() + k.slice(1) : "App");
+  return FRIENDLY[k] ?? (k ? k[0].toUpperCase() + k.slice(1) : "una app desconocida");
 }
 
 export function normalizeExe(exe: string): string {
@@ -55,9 +56,14 @@ export function normalizeExe(exe: string): string {
   return k.endsWith(".exe") ? k.slice(0, -4) : k;
 }
 
+/**
+ * Perfil de la app al frente. Un `exe` vacío (el nativo no pudo leer el nombre del proceso) es
+ * una app desconocida: sin perfil, o sea ajustes generales y sin pausa.
+ */
 export function findProfile(list: readonly AppProfile[], exe: string | null | undefined): AppProfile | null {
   if (!exe) return null;
   const k = normalizeExe(exe);
+  if (!k) return null;
   return list.find((p) => p.exe === k) ?? null;
 }
 

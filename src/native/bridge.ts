@@ -62,9 +62,8 @@ export interface ControlStateEvent {
 type Unlisten = () => void;
 
 export interface ForegroundApp {
-  /** ejecutable sin «.exe», en minúsculas */
+  /** ejecutable sin «.exe», en minúsculas; "" si no se pudo averiguar (app desconocida) */
   exe: string;
-  title: string;
   /** es la ventana de GestoPuntero */
   own: boolean;
 }

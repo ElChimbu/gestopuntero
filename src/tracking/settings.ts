@@ -25,7 +25,7 @@ export interface Settings {
   frame: boolean;
   /** zoom con los dos puños */
   zoom: boolean;
-  /** deslizar con dos dedos */
+  /** deslizar con dos dedos (apagado por defecto; una config vieja sin el campo queda apagada) */
   swipe: boolean;
   swipeTarget: SwipeTarget;
   /** clic por permanencia (dejar el cursor quieto) */
@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   clapMute: true,
   frame: true,
   zoom: true,
-  swipe: true,
+  swipe: false,
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,

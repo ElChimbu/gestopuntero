@@ -161,6 +161,10 @@ class Pipeline {
   private readonly qualityMon = new QualityMonitor();
   private readonly calib = new CornerCalibrator();
   private readonly drift = new DriftMonitor();
+  /** corrimiento automático detectado con el cursor ocupado (pinza, arrastre, scroll): espera */
+  private pendingDrift: { target: ProfileId; oldRect: CalibrationRect; newRect: CalibrationRect; reason: string } | null = null;
+  /** perfil de app con el que se mandó la configuración al worker */
+  private appliedAppProfile: AppProfile | null = null;
   private practiceSession: PracticeSession | null = null;
   private practiceKey = "";
   private recovery = new RecoveryPolicy(Date.now());
@@ -536,7 +540,12 @@ class Pipeline {
     const paused = !!p?.pause;
     const wasPaused = s.appPaused;
     this.store.set({ appProfile: p?.exe ?? null, appPaused: paused });
-    this.pushConfig();
+    // Solo si cambió el perfil efectivo: reenviar la misma configuración en medio de una pinza no
+    // tiene que tocar el motor (antes reiniciaba el filtro y el clic se volvía arrastre).
+    if (p !== this.appliedAppProfile) {
+      this.appliedAppProfile = p;
+      this.pushConfig();
+    }
     if (paused !== wasPaused) {
       this.syncWorkerEnabled();
       if (s.enabled) {
@@ -582,8 +591,20 @@ class Pipeline {
 
   // ─────────────────────────── recalibración automática ───────────────────────────
 
-  private onDrift(target: ProfileId, oldRect: CalibrationRect, newRect: CalibrationRect, reason: string) {
+  private onDrift(
+    target: ProfileId,
+    oldRect: CalibrationRect,
+    newRect: CalibrationRect,
+    reason: string,
+    state: EngineState,
+  ) {
     const auto = this.settings.autoRecalibrate;
+    // Cambiar el área reinicia el filtro del motor: con un botón apretado o un scroll el cursor
+    // saltaría. Se pospone hasta que el cursor esté libre.
+    if (auto && state !== "pointing" && state !== "searching") {
+      this.pendingDrift = { target, oldRect, newRect, reason };
+      return;
+    }
     if (auto) this.setProfileRect(target, newRect);
     this.store.set({ drift: { kind: auto ? "applied" : "suggested", target, oldRect, newRect, reason, at: Date.now() } });
     void native.hudMessage(
@@ -633,7 +654,10 @@ class Pipeline {
 
   /** Aplica la calibración de un perfil (o el área por defecto si no hay o no coincide el formato). */
   private applyProfile(id: ProfileId | null, resetDrift = true) {
-    if (resetDrift) this.drift.reset(performance.now());
+    if (resetDrift) {
+      this.drift.reset(performance.now());
+      this.pendingDrift = null;
+    }
     const cal = id ? this.store.get().profiles.profiles[id] ?? null : null;
     const mismatch = aspectMismatch(cal, this.aspect);
     // Con otra proporción el alcance guardado no coincide: se usa el área por defecto y se avisa.
@@ -786,7 +810,8 @@ class Pipeline {
       this.store.set(this.calib.view());
     }
 
-    // ¿Se movió la cámara? Solo con el control activo y la mano en uso, sobre una calibración propia.
+    // ¿Se movió la cámara? Solo con el control activo y la mano apuntando, sobre una calibración
+    // propia (en un arrastre o un scroll la mano no recorre el área como al apuntar).
     const st = this.store.get();
     if (
       st.enabled &&
@@ -794,13 +819,19 @@ class Pipeline {
       !calibrating &&
       r.handVisible &&
       r.pointer &&
-      (r.state === "pointing" || r.state === "dragging") &&
+      r.state === "pointing" &&
       st.calibration &&
       !st.calibrationWarning &&
       st.activeProfile
     ) {
       const shift = this.drift.feed(r.pointer, st.calibration.rect, t);
-      if (shift) this.onDrift(st.activeProfile, st.calibration.rect, shift.rect, shift.reason);
+      if (shift) this.onDrift(st.activeProfile, st.calibration.rect, shift.rect, shift.reason, r.state);
+    }
+    // Un corrimiento automático que quedó esperando se aplica cuando el cursor vuelve a estar libre.
+    if (this.pendingDrift && (r.state === "pointing" || r.state === "searching")) {
+      const p = this.pendingDrift;
+      this.pendingDrift = null;
+      this.onDrift(p.target, p.oldRect, p.newRect, p.reason, r.state);
     }
 
     // Perfil automático según el tamaño de la mano (no durante la calibración ni la práctica)

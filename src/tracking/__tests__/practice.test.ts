@@ -30,6 +30,9 @@ describe("práctica guiada", () => {
     ]);
     const min = new PracticeSession({ clickMode: "snap", middleClick: false, rightClick: false, clap: false, frame: false });
     expect(min.steps.map((s) => s.id)).toEqual(["open", "pinchHold", "snap", "fist"]);
+    // deslizar solo se practica si está activado (viene apagado por defecto)
+    expect(new PracticeSession({ ...ALL, swipe: false }).steps.some((s) => s.id === "swipe")).toBe(false);
+    expect(new PracticeSession({ ...ALL, swipe: true }).steps.some((s) => s.id === "swipe")).toBe(true);
   });
 
   it("mide la mano abierta y la pinza y sugiere una sensibilidad a medida", () => {

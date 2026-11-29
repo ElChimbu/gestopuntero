@@ -135,7 +135,7 @@ const CLICK_LABEL: Record<Settings["clickMode"], string> = { both: "chasquido o 
 function AppProfilesCard({ s }: { s: PipelineState }) {
   const st = s.settings;
   const fg = s.foregroundApp;
-  const canAdd = fg && !fg.own && !st.appProfiles.some((p) => p.exe === fg.exe);
+  const canAdd = fg && !fg.own && fg.exe.trim() !== "" && !st.appProfiles.some((p) => p.exe === fg.exe);
   const upd = (p: AppProfile, patch: Partial<Omit<AppProfile, "exe">>) => pipeline.updateAppProfile(p.exe, patch);
   return (
     <section className="card">
