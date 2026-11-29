@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import {
+  addProfile,
+  appName,
+  applyAppProfile,
+  findProfile,
+  removeProfile,
+  sanitizeProfiles,
+  updateProfile,
+  workingApp,
+} from "../appProfiles";
+import { DEFAULT_SETTINGS } from "../settings";
+
+describe("perfiles por aplicación", () => {
+  it("cambia solo lo que el perfil define", () => {
+    const st = applyAppProfile(DEFAULT_SETTINGS, { exe: "excel", scrollInertia: false });
+    expect(st.scrollInertia).toBe(false);
+    expect(st.scrollSpeed).toBe(DEFAULT_SETTINGS.scrollSpeed);
+    expect(st.clickMode).toBe(DEFAULT_SETTINGS.clickMode);
+    expect(applyAppProfile(DEFAULT_SETTINGS, null)).toBe(DEFAULT_SETTINGS);
+  });
+
+  it("encuentra el perfil sin importar mayúsculas ni «.exe»", () => {
+    const list = addProfile([], "Chrome.EXE");
+    expect(list).toEqual([{ exe: "chrome" }]);
+    expect(findProfile(list, "CHROME")).toEqual({ exe: "chrome" });
+    expect(findProfile(list, "msedge")).toBeNull();
+    expect(addProfile(list, "chrome")).toHaveLength(1);
+  });
+
+  it("volver a «general» borra el campo; quitar elimina el perfil", () => {
+    let list = updateProfile(addProfile([], "chrome"), "chrome", { scrollSpeed: 14, pause: true });
+    expect(list[0]).toEqual({ exe: "chrome", scrollSpeed: 14, pause: true });
+    list = updateProfile(list, "chrome", { scrollSpeed: undefined });
+    expect(list[0]).toEqual({ exe: "chrome", pause: true });
+    expect(removeProfile(list, "chrome")).toEqual([]);
+  });
+
+  it("descarta datos guardados rotos", () => {
+    const list = sanitizeProfiles([
+      { exe: "Chrome", scrollSpeed: 12, clickMode: "snap" },
+      { exe: "chrome", scrollSpeed: 3 }, // duplicado
+      { exe: 5 },
+      null,
+      { exe: "excel", scrollSpeed: 999, smoothing: "alto", scrollInertia: false },
+    ]);
+    expect(list).toEqual([
+      { exe: "chrome", scrollSpeed: 12, clickMode: "snap" },
+      { exe: "excel", scrollInertia: false },
+    ]);
+    expect(sanitizeProfiles("nada")).toEqual([]);
+  });
+
+  it("con GestoPuntero al frente se mantiene la app de la que venías", () => {
+    const chrome = { exe: "chrome", title: "YouTube", own: false };
+    const own = { exe: "gestopuntero", title: "GestoPuntero", own: true };
+    expect(workingApp(null, chrome)).toBe(chrome);
+    expect(workingApp(chrome, own)).toBe(chrome);
+    expect(appName("msedge")).toBe("Edge");
+    expect(appName("miapp")).toBe("Miapp");
+  });
+});

@@ -1,4 +1,29 @@
-use crate::{Action, SystemAction};
+use crate::{Action, SwipeDir, SwipeTarget, SystemAction};
+
+/// Atajos de teclado que puede disparar un gesto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    NextTab,
+    PrevTab,
+    NextDesktop,
+    PrevDesktop,
+    Back,
+    Forward,
+}
+
+impl Shortcut {
+    pub fn for_swipe(dir: SwipeDir, target: SwipeTarget) -> Shortcut {
+        match (target, dir) {
+            (SwipeTarget::Tabs, SwipeDir::Right) => Shortcut::NextTab,
+            (SwipeTarget::Tabs, SwipeDir::Left) => Shortcut::PrevTab,
+            (SwipeTarget::Desktops, SwipeDir::Right) => Shortcut::NextDesktop,
+            (SwipeTarget::Desktops, SwipeDir::Left) => Shortcut::PrevDesktop,
+            // la mano hacia la izquierda vuelve atrás, como pasar páginas
+            (SwipeTarget::History, SwipeDir::Left) => Shortcut::Back,
+            (SwipeTarget::History, SwipeDir::Right) => Shortcut::Forward,
+        }
+    }
+}
 
 /// Evento de entrada de bajo nivel, ya validado y listo para SendInput.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -10,12 +35,16 @@ pub enum InputEvent {
     MiddleClick { x: f64, y: f64 },
     Wheel(i32),
     HWheel(i32),
+    /// Ctrl + rueda (zoom)
+    CtrlWheel(i32),
+    Keys(Shortcut),
 }
 
 impl InputEvent {
     /// Eventos que posicionan o presionan (se descartan si el usuario usa el mouse físico).
     pub fn is_pointer(&self) -> bool {
-        !matches!(self, InputEvent::LeftUp)
+        // Zoom y atajos son gestos deliberados, sin posición: no compiten con el mouse físico.
+        !matches!(self, InputEvent::LeftUp | InputEvent::CtrlWheel(_) | InputEvent::Keys(_))
     }
 }
 
@@ -100,6 +129,21 @@ pub fn plan_batch(actions: &[Action], left_down: &mut bool) -> Planned {
                     }
                     _ => out.push(if horizontal { InputEvent::HWheel(delta) } else { InputEvent::Wheel(delta) }),
                 }
+            }
+            Action::Zoom { steps } => {
+                if steps == 0 {
+                    continue;
+                }
+                flush(&mut out, &mut pending_move);
+                let delta = steps.saturating_mul(120);
+                match out.last_mut() {
+                    Some(InputEvent::CtrlWheel(prev)) => *prev = prev.saturating_add(delta),
+                    _ => out.push(InputEvent::CtrlWheel(delta)),
+                }
+            }
+            Action::Swipe { dir, target } => {
+                flush(&mut out, &mut pending_move);
+                out.push(InputEvent::Keys(Shortcut::for_swipe(dir, target)));
             }
             Action::MediaToggle => system.push(SystemAction::MediaToggle),
             Action::FullscreenToggle => system.push(SystemAction::FullscreenToggle),
@@ -206,6 +250,43 @@ mod tests {
                 MediaToggle,
                 FullscreenToggle
             ]
+        );
+    }
+
+    #[test]
+    fn zoom_y_deslizar() {
+        let mut down = false;
+        let p = plan_batch(
+            &[
+                Move { x: 0.5, y: 0.5 },
+                Zoom { steps: 1 },
+                Zoom { steps: 2 },
+                Zoom { steps: 0 },
+                Swipe { dir: crate::SwipeDir::Right, target: crate::SwipeTarget::Tabs },
+                Swipe { dir: crate::SwipeDir::Left, target: crate::SwipeTarget::History },
+            ],
+            &mut down,
+        );
+        assert_eq!(
+            p.events,
+            vec![
+                InputEvent::MoveTo { x: 0.5, y: 0.5 },
+                InputEvent::CtrlWheel(360),
+                InputEvent::Keys(Shortcut::NextTab),
+                InputEvent::Keys(Shortcut::Back),
+            ]
+        );
+        assert!(!InputEvent::CtrlWheel(120).is_pointer());
+        assert!(!InputEvent::Keys(Shortcut::NextTab).is_pointer());
+    }
+
+    #[test]
+    fn deserializa_zoom_y_deslizar() {
+        let json = r#"[{"type":"zoom","steps":-2},{"type":"swipe","dir":"left","target":"desktops"}]"#;
+        let actions: Vec<Action> = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            actions,
+            vec![Zoom { steps: -2 }, Swipe { dir: crate::SwipeDir::Left, target: crate::SwipeTarget::Desktops }]
         );
     }
 }

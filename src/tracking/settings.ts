@@ -1,4 +1,5 @@
-import type { CalibrationRect, ClickMode, MonitorMode } from "../engine/types";
+import { sanitizeProfiles, type AppProfile } from "./appProfiles";
+import type { CalibrationRect, ClickMode, MonitorMode, SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
 
 // Persistencia local (localStorage del WebView, guardado en el perfil de la app).
@@ -19,12 +20,26 @@ export interface Settings {
   clap: boolean;
   /** detectar el aplauso también por sonido */
   clapMic: boolean;
+  /** el aplauso también silencia las apps que no responden a los controles multimedia */
+  clapMute: boolean;
   frame: boolean;
+  /** zoom con los dos puños */
+  zoom: boolean;
+  /** deslizar con dos dedos */
+  swipe: boolean;
+  swipeTarget: SwipeTarget;
+  /** clic por permanencia (dejar el cursor quieto) */
+  dwellClick: boolean;
+  dwellMs: number;
+  /** ajustar la calibración sola si la cámara se movió */
+  autoRecalibrate: boolean;
   controlHand: ControlHand;
   monitorMode: MonitorMode;
   physicalPriority: boolean;
   hud: boolean;
   autoEnable: boolean;
+  /** ajustes propios por aplicación */
+  appProfiles: AppProfile[];
 }
 
 const KEY = "gp.settings.v1";
@@ -44,12 +59,20 @@ export const DEFAULT_SETTINGS: Settings = {
   rightClick: true,
   clap: true,
   clapMic: true,
+  clapMute: true,
   frame: true,
+  zoom: true,
+  swipe: true,
+  swipeTarget: "tabs",
+  dwellClick: false,
+  dwellMs: 900,
+  autoRecalibrate: true,
   controlHand: "auto",
   monitorMode: "all",
   physicalPriority: true,
   hud: true,
   autoEnable: false,
+  appProfiles: [],
 };
 
 function safeGet(key: string): string | null {
@@ -72,7 +95,8 @@ export function loadSettings(): Settings {
   const raw = safeGet(KEY);
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+    const stored = JSON.parse(raw) as Partial<Settings>;
+    return { ...DEFAULT_SETTINGS, ...stored, appProfiles: sanitizeProfiles(stored.appProfiles) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

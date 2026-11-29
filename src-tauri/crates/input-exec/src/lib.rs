@@ -22,7 +22,7 @@ mod win32;
 
 pub use executor::{Executor, ExecutorConfig, ExecutorHooks, ExecutorNotice, ExecutorStats, StatsSnapshot};
 pub use physical::{PhysicalActivity, PhysicalFilter};
-pub use plan::{plan_batch, InputEvent, Planned};
+pub use plan::{plan_batch, InputEvent, Planned, Shortcut};
 
 #[cfg(windows)]
 pub use win32::SendInputInjector;
@@ -44,6 +44,29 @@ pub enum Action {
     HScroll { delta: i32 },
     MediaToggle,
     FullscreenToggle,
+    /// Ctrl + rueda: `steps` > 0 acerca, < 0 aleja (un paso = una muesca)
+    Zoom { steps: i32 },
+    /// deslizar con dos dedos: la mano fue hacia `dir` (ya en el sentido de la pantalla)
+    Swipe { dir: SwipeDir, target: SwipeTarget },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SwipeDir {
+    Left,
+    Right,
+}
+
+/// Qué cambia el gesto de deslizar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SwipeTarget {
+    /// pestaña siguiente / anterior (Ctrl + Tab, Ctrl + Shift + Tab)
+    Tabs,
+    /// escritorio virtual (Ctrl + Win + flechas)
+    Desktops,
+    /// atrás / adelante (teclas de navegador)
+    History,
 }
 
 /// Acciones que no son de mouse y las ejecuta el proceso nativo por otros medios.

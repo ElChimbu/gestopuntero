@@ -10,8 +10,10 @@ Controlá el cursor real de Windows 10/11 con gestos de una mano frente a la web
 | Clic central | Tocá pulgar y medio y separalos sin chasquear (abre enlaces en pestaña nueva) |
 | Clic derecho | Juntá pulgar y anular |
 | Scroll | Cerrá el puño y arrastrá la página (arriba/abajo y a los costados); abrí la mano para soltar |
+| Deslizar | Índice y medio extendidos (una «V») y mové la mano rápido hacia un costado: pestaña siguiente/anterior (o escritorio virtual, o atrás/adelante). Para repetir, soltá la pose o quedate quieto un momento |
 | Aplauso | Con las manos a la vista: pausa toda la multimedia que suena; otro aplauso reanuda |
 | Marco | Dos «L» en las esquinas opuestas de un rectángulo (índices horizontales como en una foto, o verticales como un director), sostenido ~⅓ s: pantalla completa del video del monitor principal |
+| Zoom | Cerrá los dos puños frente a la cámara, esperá un instante y separalos para acercar o juntalos para alejar (Ctrl + rueda: navegador, Office, visores de fotos, mapas) |
 | Pausa | Atajo global (por defecto **Ctrl + Alt + G**) o menú de la bandeja |
 
 En la vista previa, cada mano muestra qué reconoce el motor (L, puño, pinza, pulgar+medio…) y, con dos manos, por qué el marco todavía no se cumple. Sirve para ajustar la postura.
@@ -38,6 +40,9 @@ El alcance calibrado de la mano se mapea a **todas las pantallas** según su dis
 - **Indicador en pantalla**: una píldora breve abajo al centro (no toma el foco, deja pasar los clics) confirma pausa/activación, aplauso, pantalla completa y avisos.
 - **Inicio con Windows** (en la bandeja) y opción de **activar el control al iniciar**.
 - **Mano que controla**: automática, derecha o izquierda, cuando la cámara ve dos manos.
+- **Clic por permanencia** (accesibilidad, apagado por defecto, en *Puntero*): dejar el cursor quieto entre 0,5 y 2 s hace clic. Un anillo alrededor del cursor real muestra cuánto falta. Para el siguiente hay que mover el cursor un poco; al aparecer la mano tampoco cuenta hasta que se mueva. Convive con la pinza y el chasquido.
+- **Cámara movida** (en *Calibración y perfiles*): si en los últimos ~30 s de uso la mano se sale seguido del área calibrada por un lado y no llega al otro, el área se corre (mismo tamaño) y avisa con **Deshacer** y **Recalibrar**. Si se apaga el ajuste automático, solo avisa y ofrece **Ajustar el área**. Después de un ajuste espera un minuto antes de volver a revisar. Trabajar siempre en una parte de la pantalla no lo dispara: hace falta salirse del área.
+- **Perfiles por aplicación**: en la tarjeta del mismo nombre, «Crear perfil para…» agrega la app que tenías al frente. Cada app puede cambiar la velocidad e inercia del scroll, el suavizado y el tipo de clic, o **pausar los gestos** mientras está al frente (útil en juegos: el mouse físico sigue andando). Al abrir GestoPuntero para editar se mantiene el perfil de la app de la que venías. La app al frente se consulta cada 0,4 s.
 - **Modo reposo**: si no aparece ninguna mano durante 2 minutos, se analizan 5 cuadros por segundo en lugar de todos. Al mostrar la mano vuelve enseguida al ritmo normal (el primer movimiento puede tardar hasta 0,2 s). La ventana muestra «reposo» junto a los fps.
 
 ## Desarrollo en Windows
@@ -73,7 +78,11 @@ cargo test --manifest-path src-tauri/crates/input-exec/Cargo.toml   # ejecutor d
 - `src/tracking/__tests__/scheduler.test.ts`: la búsqueda de la segunda mano corre ~1 de cada 5 cuadros, toma todos mientras ve dos manos, y el modo reposo baja a 5 cuadros por segundo y despierta al ver una mano o al activar el control.
 - `src/tracking/__tests__/clapCore.test.ts`: el detector de sonido acepta aplausos y rechaza pitidos, notificaciones, voz sostenida y golpes graves.
 - `src/engine/__tests__/twoHands.test.ts`: aplauso (con y sin desaparición de una mano al chocar), acercamiento lento sin aplauso, rebotes, puños; marco sostenido, marco breve, alternancia y poses que no forman un rectángulo.
+- `src/engine/__tests__/newGestures.test.ts`: deslizar (una vez por movimiento, sin mover el cursor, sin el gesto contrario al volver, quieto para repetir, lento no cuenta, desactivado, «V» sin clic derecho, clic central intacto) y zoom con los puños (separar/juntar, quietos no hacen nada, abrir una mano lo termina, el puño no hace scroll durante el zoom).
 - Scroll con el puño (dirección, inversión, horizontal, inercia, formar el puño sin clic), clic derecho, perspectivas (mano inclinada, de costado, rotada) y varios monitores están en `gestureEngine.test.ts`.
+- `src/tracking/__tests__/drift.test.ts`: cámara movida (corre el área sin cambiarle el tamaño; usar toda o parte del área no la toca; salirse por los dos lados no es estar corrida; espera ~25 s de uso y un minuto entre ajustes; no sale de la imagen).
+- Clic por permanencia en `newGestures.test.ts`: un clic por pausa, hay que moverse para el siguiente, la mano recién aparecida no cuenta, el progreso se reinicia al moverse, no suma un clic encima de una pinza.
+- `src/tracking/__tests__/appProfiles.test.ts`: perfiles por aplicación (qué cambia, búsqueda por ejecutable, volver a «General», datos guardados rotos, mantener la app de trabajo al abrir GestoPuntero).
 - `src/tracking/__tests__/calibration.test.ts`: calibración por dos esquinas (espera quieta, reinicio al moverse o perder la mano, esquinas muy cerca, segunda esquina sobre la primera, cancelar) y evaluación de la prueba de segundo plano.
 - `src/tracking/__tests__/`: además, recuperación automática, perfiles Escritorio/Sillón, avisos de calidad, práctica guiada y preferencias.
 - `src-tauri/crates/input-exec`: agrupación de movimientos conservando el orden de pulsaciones, descarte de pulsaciones duplicadas, pausa que libera, perro guardián que suelta el botón si dejan de llegar lotes, cierre que libera.
@@ -87,8 +96,9 @@ Cámara ──MediaStreamTrackProcessor──▶ Worker (fuera de React)
                                         │    (toma todos los cuadros mientras vea dos manos, y 1,5 s más)
                                         ├─ solo el frame más reciente; los atrasados se descartan
                                         ├─ GestureEngine (mano que controla) → move · leftDown · leftUp ·
-                                        │                                     rightClick · scroll · hscroll
-                                        └─ TwoHandGestures → mediaToggle · fullscreenToggle
+                                        │                                     rightClick · middleClick · scroll ·
+                                        │                                     hscroll · swipe
+                                        └─ TwoHandGestures → mediaToggle · fullscreenToggle · zoom
 Hilo de la interfaz: reenvía cada lote ──invoke──▶ Rust
 Rust: hilo input-exec → SendInput sobre el escritorio virtual (orden preservado, mouse físico primero)
       hilo de sistema → multimedia (GlobalSystemMediaTransportControls) · pantalla completa
@@ -104,6 +114,8 @@ Módulos del lado de la interfaz (`src/tracking/`):
 | `calibration.ts` | Calibración por dos esquinas (pura, con pruebas) |
 | `background.ts` | Prueba de segundo plano (pura, con pruebas) |
 | `workerConfig.ts` | Preferencias → configuración del motor |
+| `appProfiles.ts` | Perfiles por aplicación (puro, con pruebas) |
+| `drift.ts` | Detecta que la cámara se movió y corre el área (puro, con pruebas) |
 | `audio.ts`, `clapCore.ts` | Micrófono y detector de golpes para el aplauso |
 | `recovery.ts`, `profiles.ts`, `quality.ts`, `practice.ts`, `scheduler.ts` | Políticas puras: recuperación, perfiles, avisos, práctica, reposo y segunda mano |
 | `tracker.worker.ts` | MediaPipe + motor de gestos, fuera del hilo de la interfaz |
@@ -130,26 +142,22 @@ La app mide sola el ritmo de seguimiento mientras la ventana está oculta. Activ
 ## Limitaciones conocidas
 
 - **Aplauso y micrófono**: a 30 fps la cámara ve el choque de las manos borroso y MediaPipe suele perderlas, así que el aplauso se escucha además con el micrófono (opcional, activado por defecto). El micrófono se abre solo con el control activo, no graba ni envía audio: mide la energía en bloques de 3 ms y busca un golpe corto, agudo y sin tono. Para contar, la cámara tiene que haber visto dos manos en el último segundo y medio, así que la música de los parlantes no pausa sola. Un redoble de caja en la música con las manos levantadas podría colarse.
+- **Zoom y deslizar**: el zoom usa puños y no pinzas porque una pinza de la mano que controla ya presiona el botón; mientras los dos puños están cerrados el puntero espera y el puño no hace scroll. En la «V» el pulgar puede sujetar el anular sin que eso sea clic derecho; si hacés el clic derecho con el medio extendido y el meñique cerrado, se toma como «V» (apagá *Deslizar* si te pasa). Atrás/adelante usa las teclas de navegador, que entienden los navegadores y el Explorador.
 - **Chasquido**: se reconoce por la postura (pulgar contra la punta del medio) seguida de un cierre brusco del medio hacia la palma. Si tu cámara pierde la mano en el chasquido, el motor espera ~250 ms a recuperarla; si no vuelve, no hay clic.
-- **Aplauso (multimedia)**: pausa las apps que se registran en los controles multimedia de Windows (Spotify, navegadores, Reproductor multimedia, VLC reciente…). Juegos o reproductores antiguos que no se registran no se pausan. En Chrome con varias pestañas sonando, Windows expone una sola sesión.
+- **Aplauso (multimedia)**: pausa las apps que se registran en los controles multimedia de Windows (Spotify, navegadores, Reproductor multimedia, VLC reciente…). Lo que siga sonando ~0,3 s después (juegos, reproductores viejos, llamadas, otra pestaña) se **silencia** desde el Mezclador de volumen, en todas las salidas de audio; el siguiente aplauso reanuda lo pausado y le devuelve el sonido a lo silenciado, aunque haya pasado mucho tiempo. No se tocan los sonidos de Windows ni las apps que ya silenciaste vos. Si la app se cierra con algo silenciado, le devuelve el sonido al salir o al volver a abrirse. Se puede apagar en *Dos manos*. Un juego silenciado sigue corriendo: silenciar no lo pone en pausa.
 - **Marco**: si el navegador tiene un cursor de texto activo (buscador, barra de direcciones), no envía nada y avisa. Los navegadores no siempre exponen ese cursor, así que es una protección parcial. En navegadores envía «F», que es el atajo de pantalla completa de YouTube, Netflix, Twitch, Vimeo y la mayoría de los reproductores web; en otras páginas no hace nada. VLC/mpv usan «F», MPC y el Reproductor de Windows Media Alt+Enter, PotPlayer Enter y el resto F11.
 - **Dos manos**: la segunda mano se busca cada 150 ms, no en cada cuadro (con `numHands: 2` MediaPipe corre el detector de palmas en todos los cuadros mientras ve una sola). En una PC de 2 núcleos sin placa de video, con una mano a la vista, pasó de 10 a 13–15 fps y la inferencia media de 94 a 70–80 ms. Un gesto de dos manos puede tardar hasta 150 ms más en empezar a seguirse; el marco y el aplauso ya esperan más que eso. Si no usás aplauso ni marco, desactivalos y el segundo reconocedor ni se carga.
 
-## Mejoras propuestas (no incluidas todavía)
+## Próximo paso
 
-- Clic por permanencia (dwell) para quien no puede hacer la pinza.
-- Perfiles por aplicación (por ejemplo, scroll más rápido en el navegador, inercia apagada en Excel).
-- Gestos de deslizamiento con dos dedos para cambiar de escritorio virtual o de pestaña.
-- Zoom con dos manos (separar/juntar) enviando Ctrl + rueda.
-- Silenciar en lugar de pausar las apps que no se registran en los controles multimedia (vía sesiones de audio de Windows).
-- Recalibración rápida automática si la cámara se movió (detectando que el alcance usado se corrió).
+- Smart TV con una Raspberry Pi: el motor de gestos (`src/engine/`) ya no depende del navegador ni de Windows; falta la capa de cámara, reconocimiento y entrada para Linux.
 
 ## Estado de la verificación
 
 Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende de Windows se prueba en tu PC.
 
 **Verificado acá:**
-- 108 pruebas de TypeScript (motor de gestos, dos manos, recuperación, perfiles, calidad, práctica, calibración, reposo) y 16 del ejecutor Rust.
+- 133 pruebas de TypeScript (motor de gestos, dos manos, zoom, deslizar, permanencia, cámara movida, recuperación, perfiles de cámara y de app, calidad, práctica, calibración, reposo) y 18 del ejecutor Rust.
 - Clippy sin advertencias en la app y el ejecutor, compilando para Windows x64; el instalador NSIS se genera por compilación cruzada.
 - En Chrome (mismo motor que WebView2) con cámara simulada: control con video real de una mano; marco con una foto real (pantalla completa); aplauso con sonido sintético (pausa); calibración; práctica guiada sin enviar nada a Windows; reinicio del worker y de la cámara sin perder el control; avisos de calidad. Rendimiento en CPU de 2 núcleos sin placa de video: 13–15 fps, inferencia de 70–80 ms.
 
@@ -160,3 +168,8 @@ Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende 
 4. Pérdida de seguimiento a mitad de un arrastre (sacá la mano del cuadro): la ventana debe soltarse.
 5. Atajo global con otra ventana enfocada, menú de la bandeja, y **Salir** apagando la luz de la cámara.
 6. Modo reposo: 2 minutos sin manos → «reposo» junto a los fps; al mostrar la mano responde enseguida.
+7. Aplauso con un juego o un reproductor viejo sonando: se silencia y el siguiente aplauso le devuelve el sonido (mirá el Mezclador de volumen).
+8. Perfiles por aplicación: perfil con «Pausar los gestos» para un juego; al pasar a esa ventana el cursor deja de seguir la mano.
+9. Zoom con los dos puños en el navegador y deslizar con dos dedos entre pestañas, escritorios virtuales y atrás/adelante.
+10. Clic por permanencia: el anillo aparece centrado en el cursor también en el segundo monitor y con escalado distinto de 100 %.
+11. Cámara movida: corré la webcam unos centímetros de costado y usá el control ~30 s; tiene que aparecer el aviso con Deshacer.

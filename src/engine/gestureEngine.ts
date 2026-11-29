@@ -1,6 +1,8 @@
 import { OneEuro2D, smoothingToFilter } from "./filters";
 import { computeFeatures, HandFeatures, mapToUnit } from "./features";
 import { constrainToScreens, targetRect } from "./screens";
+import { SwipeDetector } from "./swipe";
+import { DwellClicker } from "./dwell";
 import {
   Action,
   CalibrationRect,
@@ -67,6 +69,8 @@ export class GestureEngine {
   private closeCount = 0;
   private openCount = 0;
   private rightLatched = false;
+  private readonly swipe = new SwipeDetector();
+  private readonly dwell = new DwellClicker((a, b) => this.screenDist(a, b));
   private rightOpenCount = 0;
   private ratioHist: number[] = [];
   private middleHist: number[] = [];
@@ -249,8 +253,17 @@ export class GestureEngine {
       this.fistCount = 0;
     }
 
+    if (this.state === "scrolling" && tMs < this.suspendUntil) {
+      // Zoom con los dos puños: el puño de la mano que controla no es un scroll. Se corta sin inercia.
+      this.exitScroll(fp, tMs);
+      this.inertia = null;
+    }
+
     if (this.state === "pointing" && tMs < this.suspendUntil) {
       // Gesto de dos manos en curso: cursor quieto, sin clics.
+      this.dwell.cancel();
+      this.inertia = null;
+      this.swipe.reset();
       this.closeCount = 0;
       this.tap = null;
       this.tapRelease = null;
@@ -258,6 +271,28 @@ export class GestureEngine {
       this.holdCursor(fp, tMs, ratio);
       this.prevFiltered = fp;
       return this.output(actions, features, pointer, ratio);
+    }
+
+    // Deslizar con dos dedos: mientras la pose está puesta el cursor no se mueve ni hace clic.
+    // No mientras se resuelve un toque del pulgar: al separar pulgar y medio (clic central,
+    // chasquido) el medio queda extendido como en la pose de dos dedos.
+    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    if (this.state === "pointing" && this.cfg.swipe && !tapBusy) {
+      const dir = this.swipe.update(features, tMs);
+      if (this.swipe.active) {
+        if (dir) actions.push({ type: "swipe", dir, target: this.cfg.swipeTarget });
+        this.dwell.cancel();
+        this.inertia = null;
+        this.closeCount = 0;
+        this.tap = null;
+        this.tapRelease = null;
+        this.pendingSnap = null;
+        this.holdCursor(fp, tMs, ratio);
+        this.prevFiltered = fp;
+        return this.output(actions, features, pointer, ratio);
+      }
+    } else if (!tapBusy) {
+      this.swipe.reset();
     }
 
     switch (this.state) {
@@ -274,6 +309,8 @@ export class GestureEngine {
       default:
         break;
     }
+
+    this.stepDwell(actions, fp, tMs);
 
     this.prevFiltered = fp;
     return this.output(actions, features, pointer, ratio);
@@ -363,7 +400,10 @@ export class GestureEngine {
     const min = Math.min(ratio, middleRatio, ringRatio);
     if (min < cfg.pinchCloseRatio) {
       if (min === ratio) contact = pinchFree && !fistLike ? "index" : null;
-      else if (tapFree && !fistish) contact = min === middleRatio ? "middle" : "ring";
+      else if (tapFree && !fistish) {
+        // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho.
+        contact = min === middleRatio ? "middle" : cfg.swipe && f.vPose ? null : "ring";
+      }
     }
     let restingTap = false;
 
@@ -473,6 +513,25 @@ export class GestureEngine {
     this.emitMove(actions, target);
     this.record(t, target, ratio);
     if (restingTap && this.tap) this.tap.pos = target;
+  }
+
+  /** Clic por permanencia: cuenta solo con el cursor libre (apuntando, sin otro gesto en curso). */
+  private stepDwell(actions: Action[], fp: Vec2, t: number): void {
+    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    const clicked = actions.some((a) => a.type === "leftDown" || a.type === "rightClick" || a.type === "middleClick");
+    if (clicked && this.cursor) {
+      this.dwell.disarm(this.cursor);
+      return;
+    }
+    if (!this.cfg.dwellClick || this.state !== "pointing" || tapBusy || !this.cursor) {
+      this.dwell.cancel();
+      return;
+    }
+    const pos = this.dwell.update(this.cursor, t, this.cfg.dwellMs, this.cfg.dwellRadius);
+    if (pos) {
+      actions.push({ type: "leftDown", x: pos.x, y: pos.y }, { type: "leftUp" });
+      this.afterGestureClick(pos, fp, t, 0, false);
+    }
   }
 
   /** Mantiene el cursor quieto en este cuadro (reanclando el desfase para no saltar después). */
@@ -696,6 +755,8 @@ export class GestureEngine {
     this.tapArmCount = 0;
     this.tapBlockedUntil = 0;
     this.suspendUntil = 0;
+    this.swipe.reset();
+    this.dwell.reset(this.cursor);
     this.fistCount = 0;
     this.notFistCount = 0;
     this.scrollRest = null;
@@ -770,6 +831,7 @@ export class GestureEngine {
       pointer: pointer ?? (f ? f.pointer : null),
       pinchRatio: ratio ?? (f ? f.pinchRatio : null),
       armed: this.armed,
+      dwell: this.dwell.progress,
     };
   }
 }

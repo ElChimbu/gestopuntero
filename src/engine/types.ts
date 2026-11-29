@@ -46,7 +46,14 @@ export type Action =
   /** aplauso: pausa toda la multimedia que suena, o reanuda lo que se pausó */
   | { type: "mediaToggle" }
   /** gesto de marco: pantalla completa del video del monitor principal */
-  | { type: "fullscreenToggle" };
+  | { type: "fullscreenToggle" }
+  /** Ctrl + rueda: steps > 0 acerca, < 0 aleja (un paso = una muesca) */
+  | { type: "zoom"; steps: number }
+  /** deslizar con dos dedos: la mano fue hacia `dir` (en el sentido de la pantalla) */
+  | { type: "swipe"; dir: "left" | "right"; target: SwipeTarget };
+
+/** Qué cambia el gesto de deslizar: pestañas, escritorios virtuales o atrás/adelante. */
+export type SwipeTarget = "tabs" | "desktops" | "history";
 
 export type EngineState =
   | "paused"
@@ -135,6 +142,14 @@ export interface EngineConfig {
   middleClick: boolean;
   /** pulgar + anular = clic derecho */
   rightClick: boolean;
+  /** índice y medio extendidos + movimiento rápido de costado = deslizar */
+  swipe: boolean;
+  swipeTarget: SwipeTarget;
+  /** clic por permanencia: cursor quieto `dwellMs` = clic */
+  dwellClick: boolean;
+  dwellMs: number;
+  /** radio de «quieto», en altos del escritorio virtual */
+  dwellRadius: number;
 }
 
 export const DEFAULT_CONFIG: EngineConfig = {
@@ -163,6 +178,11 @@ export const DEFAULT_CONFIG: EngineConfig = {
   clickMode: "both",
   middleClick: true,
   rightClick: true,
+  swipe: true,
+  swipeTarget: "tabs",
+  dwellClick: false,
+  dwellMs: 900,
+  dwellRadius: 0.015,
 };
 
 export const DEFAULT_CALIBRATION: CalibrationRect = {
@@ -183,6 +203,8 @@ export interface EngineOutput {
   pinchRatio: number | null;
   /** la pinza está habilitada (se vio una posición neutra) */
   armed: boolean;
+  /** avance del clic por permanencia (0..1); 0 si no está contando */
+  dwell: number;
 }
 
 /** Índices de MediaPipe Hand Landmarker */

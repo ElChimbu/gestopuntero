@@ -8,12 +8,24 @@
 //   recovery.ts, profiles.ts, quality.ts, practice.ts (políticas puras)
 
 import { layoutFromPixels } from "../engine/screens";
-import type { Action, EngineState, ScreenLayout, Vec2 } from "../engine/types";
+import type { Action, CalibrationRect, EngineState, ScreenLayout, Vec2 } from "../engine/types";
 import { SINGLE_SCREEN } from "../engine/types";
 import { isTauri, native, type HotkeyOption, type HotkeyStatus, type HudMessage, type MonitorInfo } from "../native/bridge";
+import {
+  addProfile,
+  appName,
+  applyAppProfile,
+  findProfile,
+  removeProfile,
+  updateProfile,
+  workingApp,
+  type AppProfile,
+  type ForegroundApp,
+} from "./appProfiles";
 import { ClapListener, micErrorMessage } from "./audio";
 import { type BackgroundTestResult, backgroundLogLine, evaluateBackground, HiddenSession } from "./background";
 import { CornerCalibrator, type CalibrationPhase } from "./calibration";
+import { DriftMonitor } from "./drift";
 import { Camera, CAMERA_LOST, listCameras, type CameraError, type CameraInfo, type CaptureMode } from "./camera";
 import { RecoveryPolicy, type RecoveryAction } from "./recovery";
 import { PracticeSession, type PracticeMeasure, type PracticeStep } from "./practice";
@@ -93,6 +105,23 @@ export interface PipelineState {
   windowHidden: boolean;
   hiddenSinceSec: number | null;
   backgroundTest: BackgroundTestResult | null;
+  /** app en la que estás trabajando (la última al frente que no es GestoPuntero) */
+  foregroundApp: ForegroundApp | null;
+  /** perfil de app en uso (ejecutable) */
+  appProfile: string | null;
+  /** los gestos están en pausa por el perfil de la app al frente */
+  appPaused: boolean;
+  /** la cámara parece haberse movido: área ajustada (o a ajustar) */
+  drift: DriftNotice | null;
+}
+
+export interface DriftNotice {
+  kind: "applied" | "suggested";
+  target: ProfileId;
+  oldRect: CalibrationRect;
+  newRect: CalibrationRect;
+  reason: string;
+  at: number;
 }
 
 /** Datos por frame (no disparan renderizados de React). */
@@ -107,6 +136,8 @@ export const live = {
   armed: false,
   handVisible: false,
   state: "paused" as EngineState,
+  /** avance del clic por permanencia (0..1) */
+  dwell: 0,
   updatedAt: 0,
 };
 
@@ -129,6 +160,7 @@ class Pipeline {
   private readonly selector = new ProfileSelector();
   private readonly qualityMon = new QualityMonitor();
   private readonly calib = new CornerCalibrator();
+  private readonly drift = new DriftMonitor();
   private practiceSession: PracticeSession | null = null;
   private practiceKey = "";
   private recovery = new RecoveryPolicy(Date.now());
@@ -183,6 +215,10 @@ class Pipeline {
       windowHidden: false,
       hiddenSinceSec: null,
       backgroundTest: null,
+      foregroundApp: null,
+      appProfile: null,
+      appPaused: false,
+      drift: null,
     });
   }
 
@@ -214,6 +250,7 @@ class Pipeline {
     }
     this.pushConfig();
     void native.setPhysicalPriority(this.settings.physicalPriority);
+    void native.setMuteOthers(this.settings.clapMute);
     void native.setHudEnabled(this.settings.hud);
     this.autoEnablePending = this.settings.autoEnable;
 
@@ -224,6 +261,8 @@ class Pipeline {
     });
     await native.onHud((m) => this.store.set({ lastHud: { ...m, at: Date.now() } }));
     await native.onAppQuitting(() => this.shutdown());
+    await native.onForegroundApp((app) => this.onForeground(app));
+    void native.getForegroundApp().then((app) => app && this.onForeground(app)).catch(() => {});
     await native.onWindowVisibility((visible) => {
       this.rustHidden = !visible;
       this.updateVisibility();
@@ -232,7 +271,7 @@ class Pipeline {
     navigator.mediaDevices?.addEventListener?.("devicechange", () => void this.onDeviceChange());
 
     // Al pausar, si la app arranca con el control activo por algún motivo, sincronizamos el worker.
-    this.send({ type: "enabled", enabled: this.store.get().enabled });
+    this.syncWorkerEnabled();
 
     // Revisión de salud cada 2 s: worker colgado o cámara con error que conviene reintentar.
     this.healthTimer = window.setInterval(() => this.healthTick(), 2000);
@@ -286,7 +325,7 @@ class Pipeline {
         this.spawnWorker();
         this.pushConfig();
         this.applyProfile(this.selector.current);
-        this.send({ type: "enabled", enabled: this.store.get().enabled });
+        this.syncWorkerEnabled();
         this.send({ type: "visible", visible: !this.isHidden() });
         await this.startCamera(this.store.get().cameraId);
       } else if (action === "restartCamera") {
@@ -386,7 +425,7 @@ class Pipeline {
   private applyEnabled(on: boolean) {
     if (on && this.practiceSession) this.stopPractice();
     this.store.set({ enabled: on });
-    this.send({ type: "enabled", enabled: on });
+    this.syncWorkerEnabled();
     void this.syncAudio();
     if (this.hiddenSession && on) this.hiddenSession.enabled = true;
   }
@@ -397,7 +436,9 @@ class Pipeline {
     saveSettings(this.settings);
     this.store.set({ settings: this.settings });
     if (key === "physicalPriority") void native.setPhysicalPriority(value as boolean);
+    else if (key === "clapMute") void native.setMuteOthers(value as boolean);
     else if (key === "hud") void native.setHudEnabled(value as boolean);
+    else if (key === "appProfiles") this.applyAppContext();
     else this.pushConfig();
     if (key === "clap" || key === "clapMic") void this.syncAudio();
   }
@@ -457,7 +498,65 @@ class Pipeline {
   static pinchThresholds = pinchThresholds;
 
   private pushConfig() {
-    this.send(workerConfig(this.settings, this.layout));
+    const eff = applyAppProfile(this.settings, this.currentAppProfile());
+    // En la práctica la permanencia contaría como un chasquido: se apaga mientras dura.
+    if (this.practiceSession) eff.dwellClick = false;
+    this.send(workerConfig(eff, this.layout));
+  }
+
+  // ─────────────────────────── perfiles por aplicación ───────────────────────────
+
+  private currentAppProfile(): AppProfile | null {
+    return findProfile(this.settings.appProfiles, this.store.get().foregroundApp?.exe);
+  }
+
+  /**
+   * El motor del worker corre si el control está activo y la app al frente no lo pausa
+   * (en la práctica guiada corre siempre, pero nada llega a Windows).
+   */
+  private syncWorkerEnabled() {
+    const s = this.store.get();
+    const on = this.practiceSession !== null || (s.enabled && !s.appPaused);
+    this.send({ type: "enabled", enabled: on });
+    if (!on) this.syncDwell(0);
+  }
+
+  private onForeground(app: ForegroundApp) {
+    const prev = this.store.get().foregroundApp;
+    const work = workingApp(prev, app);
+    if (work?.exe === prev?.exe) return;
+    this.store.set({ foregroundApp: work });
+    this.applyAppContext();
+  }
+
+  /** Aplica el perfil de la app al frente (o los ajustes generales si no tiene). */
+  private applyAppContext() {
+    const s = this.store.get();
+    const p = this.currentAppProfile();
+    const paused = !!p?.pause;
+    const wasPaused = s.appPaused;
+    this.store.set({ appProfile: p?.exe ?? null, appPaused: paused });
+    this.pushConfig();
+    if (paused !== wasPaused) {
+      this.syncWorkerEnabled();
+      if (s.enabled) {
+        const name = appName(s.foregroundApp?.exe ?? "");
+        void native.hudMessage(paused ? `Gestos en pausa en ${name}` : "Gestos activos", "info");
+      }
+      void native.logDiagnostic(`perfil de app: ${p?.exe ?? "ninguno"}${paused ? " (gestos en pausa)" : ""}`);
+    }
+  }
+
+  addAppProfile(exe: string) {
+    this.setSetting("appProfiles", addProfile(this.settings.appProfiles, exe));
+  }
+
+  updateAppProfile(exe: string, patch: Partial<Omit<AppProfile, "exe">>) {
+    this.setSetting("appProfiles", updateProfile(this.settings.appProfiles, exe, patch));
+  }
+
+  removeAppProfile(exe: string) {
+    this.setSetting("appProfiles", removeProfile(this.settings.appProfiles, exe));
   }
 
   async setHotkey(id: string) {
@@ -481,8 +580,60 @@ class Pipeline {
 
   // ─────────────────────────── calibración ───────────────────────────
 
+  // ─────────────────────────── recalibración automática ───────────────────────────
+
+  private onDrift(target: ProfileId, oldRect: CalibrationRect, newRect: CalibrationRect, reason: string) {
+    const auto = this.settings.autoRecalibrate;
+    if (auto) this.setProfileRect(target, newRect);
+    this.store.set({ drift: { kind: auto ? "applied" : "suggested", target, oldRect, newRect, reason, at: Date.now() } });
+    void native.hudMessage(
+      auto ? "La cámara se movió: ajusté el área de la mano" : "Parece que la cámara se movió: revisá la calibración",
+      "info",
+    );
+    void native.logDiagnostic(
+      `cámara movida (${reason}): área ${auto ? "corrida" : "a revisar"} ` +
+        `x ${oldRect.left.toFixed(2)}→${newRect.left.toFixed(2)}, y ${oldRect.top.toFixed(2)}→${newRect.top.toFixed(2)}`,
+    );
+  }
+
+  /** Cambia el área de un perfil sin tocar el resto (tamaño de mano, formato). */
+  private setProfileRect(target: ProfileId, rect: CalibrationRect) {
+    const s = this.store.get();
+    const prev = s.profiles.profiles[target];
+    if (!prev) return;
+    const profiles: CameraProfiles = {
+      ...s.profiles,
+      profiles: { ...s.profiles.profiles, [target]: { ...prev, rect, savedAt: Date.now() } },
+    };
+    saveProfiles(s.cameraId, s.cameraLabel, profiles);
+    this.store.set({ profiles });
+    if (this.selector.current === target) this.applyProfile(target, false);
+  }
+
+  /** Ajuste sugerido: aplicarlo. */
+  applyDrift() {
+    const d = this.store.get().drift;
+    if (!d || d.kind !== "suggested") return;
+    this.setProfileRect(d.target, d.newRect);
+    this.store.set({ drift: { ...d, kind: "applied" } });
+  }
+
+  /** Volver al área de antes del ajuste. */
+  undoDrift() {
+    const d = this.store.get().drift;
+    if (!d) return;
+    if (d.kind === "applied") this.setProfileRect(d.target, d.oldRect);
+    this.store.set({ drift: null });
+    this.drift.reset(performance.now(), true);
+  }
+
+  dismissDrift() {
+    this.store.set({ drift: null });
+  }
+
   /** Aplica la calibración de un perfil (o el área por defecto si no hay o no coincide el formato). */
-  private applyProfile(id: ProfileId | null) {
+  private applyProfile(id: ProfileId | null, resetDrift = true) {
+    if (resetDrift) this.drift.reset(performance.now());
     const cal = id ? this.store.get().profiles.profiles[id] ?? null : null;
     const mismatch = aspectMismatch(cal, this.aspect);
     // Con otra proporción el alcance guardado no coincide: se usa el área por defecto y se avisa.
@@ -544,7 +695,7 @@ class Pipeline {
       profiles: { ...s.profiles.profiles, [res.target]: makeProfile(res.rect, s.cameraLabel, this.aspect, res.palm) },
     };
     saveProfiles(s.cameraId, s.cameraLabel, profiles);
-    this.store.set({ profiles });
+    this.store.set({ profiles, drift: null });
     this.selector.current = res.target;
     this.applyProfile(res.target);
     const r = res.rect;
@@ -618,7 +769,9 @@ class Pipeline {
     live.armed = r.armed;
     live.handVisible = r.handVisible;
     live.state = r.state;
+    live.dwell = r.dwell;
     live.updatedAt = t;
+    this.syncDwell(r.dwell);
     this.store.set({
       engineState: r.state,
       handVisible: r.handVisible,
@@ -631,6 +784,23 @@ class Pipeline {
       const res = this.calib.frame(r.handVisible ? r.pointer : null, m?.palm ?? null, t);
       if (res) this.saveCalibration(res);
       this.store.set(this.calib.view());
+    }
+
+    // ¿Se movió la cámara? Solo con el control activo y la mano en uso, sobre una calibración propia.
+    const st = this.store.get();
+    if (
+      st.enabled &&
+      !this.practiceSession &&
+      !calibrating &&
+      r.handVisible &&
+      r.pointer &&
+      (r.state === "pointing" || r.state === "dragging") &&
+      st.calibration &&
+      !st.calibrationWarning &&
+      st.activeProfile
+    ) {
+      const shift = this.drift.feed(r.pointer, st.calibration.rect, t);
+      if (shift) this.onDrift(st.activeProfile, st.calibration.rect, shift.rect, shift.reason);
     }
 
     // Perfil automático según el tamaño de la mano (no durante la calibración ni la práctica)
@@ -659,6 +829,18 @@ class Pipeline {
     }
   }
 
+  /**
+   * Anillo de permanencia: se dibuja desde el 15 % (antes sería un parpadeo en cada pausa del
+   * movimiento) y solo se avisa a Rust cuando cambia lo suficiente.
+   */
+  private dwellShown = 0;
+  private syncDwell(p: number) {
+    const v = this.practiceSession || p < 0.15 ? 0 : Math.round(p * 20) / 20;
+    if (v === this.dwellShown) return;
+    this.dwellShown = v;
+    void native.dwellIndicator(v);
+  }
+
   private syncQuality() {
     const issues = this.qualityMon.issues();
     const cur = this.store.get().quality;
@@ -681,10 +863,13 @@ class Pipeline {
       rightClick: st.rightClick,
       clap: st.clap,
       frame: st.frame,
+      swipe: st.swipe,
+      zoom: st.zoom,
     });
     this.practiceKey = "";
+    this.pushConfig();
     // El motor se activa en el worker, pero Rust sigue en pausa y las acciones no se envían.
-    this.send({ type: "enabled", enabled: true });
+    this.syncWorkerEnabled();
     this.publishPractice(performance.now());
     void this.syncAudio();
   }
@@ -697,8 +882,9 @@ class Pipeline {
   stopPractice() {
     if (!this.practiceSession) return;
     this.practiceSession = null;
-    this.send({ type: "enabled", enabled: this.store.get().enabled });
+    this.pushConfig();
     this.store.set({ practice: null });
+    this.syncWorkerEnabled();
     void this.syncAudio();
   }
 
@@ -808,5 +994,5 @@ class Pipeline {
 export const pipeline = new Pipeline();
 
 // En el navegador (pruebas automatizadas, sin Tauri) se expone para simular fallas.
-if (!isTauri) (globalThis as unknown as { __gpPipeline: unknown }).__gpPipeline = pipeline;
+if (!isTauri) Object.assign(globalThis as object, { __gpPipeline: pipeline, __gpLive: live });
 export { Pipeline };

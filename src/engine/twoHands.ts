@@ -5,6 +5,8 @@ import type { Action, Vec2 } from "./types";
  * Gestos con las dos manos:
  *  - Aplauso → `mediaToggle` (pausar/reanudar la multimedia).
  *  - Marco (dos "L" en diagonal, como encuadrar una foto) → `fullscreenToggle`.
+ *  - Zoom: los dos puños cerrados; separarlos acerca y juntarlos aleja → `zoom` (Ctrl + rueda).
+ *    Con puños y no con pinzas: una pinza de la mano que controla ya presiona el botón.
  *
  * El aplauso es un movimiento muy rápido: a 30 fps la cámara ve dos o tres cuadros borrosos y
  * MediaPipe suele perder las manos justo en el choque. Por eso se reconoce de dos formas:
@@ -25,6 +27,11 @@ export interface TwoHandConfig {
   clapAudioHandsWindowMs: number;
   frameHoldMs: number;
   frameCooldownMs: number;
+  zoom: boolean;
+  /** cambio de distancia entre las manos (en logaritmo) por cada paso de zoom: 0,1 ≈ 10 % */
+  zoomStepLn: number;
+  /** los dos puños tienen que verse este tiempo antes de empezar */
+  zoomHoldMs: number;
 }
 
 export const DEFAULT_TWO_HAND: TwoHandConfig = {
@@ -38,6 +45,9 @@ export const DEFAULT_TWO_HAND: TwoHandConfig = {
   clapAudioHandsWindowMs: 1500,
   frameHoldMs: 300,
   frameCooldownMs: 1500,
+  zoom: true,
+  zoomStepLn: 0.1,
+  zoomHoldMs: 150,
 };
 
 interface PairSample {
@@ -47,7 +57,7 @@ interface PairSample {
   ok: boolean;
 }
 
-export type TwoHandEvent = "clap" | "frame";
+export type TwoHandEvent = "clap" | "frame" | "zoom";
 
 /** Espera para decidir un sonido: deja ver si coincidió con un chasquido de la mano que controla. */
 const AUDIO_DECIDE_MS = 250;
@@ -68,6 +78,11 @@ export class TwoHandGestures {
   /** motivo por el que no hay marco (para el diagnóstico en pantalla) */
   frameStatus = "";
   private busyUntil = -Infinity;
+  private zoomSince: number | null = null;
+  private zoomRef: number | null = null;
+  private zoomLastSeen = -Infinity;
+  /** pasos de zoom enviados en el gesto actual (para la práctica y el diagnóstico) */
+  zoomSteps = 0;
 
   constructor(cfg: Partial<TwoHandConfig> = {}) {
     this.cfg = { ...DEFAULT_TWO_HAND, ...cfg };
@@ -83,6 +98,13 @@ export class TwoHandGestures {
     this.frameAccum = 0;
     this.frameLastT = null;
     this.frameLatched = false;
+    this.zoomSince = null;
+    this.zoomRef = null;
+  }
+
+  /** ¿Hay un zoom con los puños en curso? */
+  zooming(): boolean {
+    return this.zoomRef !== null;
   }
 
   /** Avance del gesto de marco (0..1). */
@@ -123,7 +145,9 @@ export class TwoHandGestures {
           (x) => x >= a - cfg.clapAudioHandsWindowMs && x <= a + AUDIO_DECIDE_MS,
         ).length;
         const isSnap = Math.abs(snapAt - a) < 350;
-        if (seen >= 2 && !isSnap && t >= this.clapCooldownUntil) this.fireClap(t, actions, events);
+        // Dos puños que chocan durante el zoom también suenan: eso no es un aplauso.
+        const zoomingNow = this.zoomRef !== null || t - this.zoomLastSeen < 500;
+        if (seen >= 2 && !isSnap && !zoomingNow && t >= this.clapCooldownUntil) this.fireClap(t, actions, events);
       }
 
       // 2) solo video
@@ -160,7 +184,8 @@ export class TwoHandGestures {
       this.updateFrame(hands, t, actions, events);
       if (hands.length >= 2 && hands[0].lPose && hands[1].lPose) busy = true; // armando el marco
     }
-    if (actions.length) this.busyUntil = t + 400;
+    if (cfg.zoom && this.updateZoom(hands, t, actions, events)) busy = true;
+    if (actions.some((a) => a.type !== "zoom")) this.busyUntil = t + 400;
     return { actions, events, busy: busy || t < this.busyUntil };
   }
 
@@ -184,6 +209,40 @@ export class TwoHandGestures {
       this.frameAccum = 0;
       if (t - this.frameLastSeen > 500) this.frameLatched = false;
     }
+  }
+
+  /** Devuelve true mientras los dos puños están cerrados (el puntero espera). */
+  private updateZoom(hands: HandFeatures[], t: number, actions: Action[], events: TwoHandEvent[]): boolean {
+    const cfg = this.cfg;
+    const both = hands.length >= 2 && hands[0].fist && hands[1].fist;
+    if (!both) {
+      // un par de cuadros dudosos no cortan el gesto
+      if (this.zoomRef !== null && t - this.zoomLastSeen < 200) return true;
+      this.zoomSince = null;
+      this.zoomRef = null;
+      return false;
+    }
+    this.zoomLastSeen = t;
+    const [a, b] = hands;
+    const L = (a.palmLength + b.palmLength) / 2;
+    const d = Math.hypot((a.palmCenter.x - b.palmCenter.x) * a.aspect, a.palmCenter.y - b.palmCenter.y) / L;
+    const ln = Math.log(Math.max(d, 0.2));
+    if (this.zoomRef === null) {
+      this.zoomSince ??= t;
+      if (t - this.zoomSince >= cfg.zoomHoldMs) {
+        this.zoomRef = ln;
+        this.zoomSteps = 0;
+      }
+      return true;
+    }
+    const steps = Math.trunc((ln - this.zoomRef) / cfg.zoomStepLn);
+    if (steps !== 0) {
+      actions.push({ type: "zoom", steps });
+      this.zoomRef += steps * cfg.zoomStepLn;
+      if (this.zoomSteps === 0) events.push("zoom");
+      this.zoomSteps += steps;
+    }
+    return true;
   }
 
   private isClap(t: number, dNow: number): boolean {

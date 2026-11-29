@@ -61,6 +61,14 @@ export interface ControlStateEvent {
 
 type Unlisten = () => void;
 
+export interface ForegroundApp {
+  /** ejecutable sin «.exe», en minúsculas */
+  exe: string;
+  title: string;
+  /** es la ventana de GestoPuntero */
+  own: boolean;
+}
+
 export const isTauri =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as object);
 
@@ -87,6 +95,9 @@ const mock = {
   } as HotkeyStatus,
   batches: 0,
   actions: [] as Action[],
+  foreground(app: ForegroundApp) {
+    mockBus.dispatchEvent(new CustomEvent<ForegroundApp>("foreground", { detail: app }));
+  },
 };
 
 function mockSnapshot(): AppSnapshot {
@@ -220,6 +231,28 @@ export const native = {
     return tauriInvoke("hud_message", { text, tone });
   },
 
+  getForegroundApp(): Promise<ForegroundApp | null> {
+    return isTauri ? tauriInvoke<ForegroundApp | null>("get_foreground_app") : Promise.resolve(null);
+  },
+
+  /** App al frente. En el navegador, las pruebas la simulan con `__gpMock.foreground(app)`. */
+  onForegroundApp(cb: (app: ForegroundApp) => void): Promise<Unlisten> {
+    if (!isTauri) {
+      const h = (e: Event) => cb((e as CustomEvent<ForegroundApp>).detail);
+      mockBus.addEventListener("foreground", h);
+      return Promise.resolve(() => mockBus.removeEventListener("foreground", h));
+    }
+    return tauriListen<ForegroundApp>("foreground-app", cb);
+  },
+
+  /** Anillo del clic por permanencia alrededor del cursor (0 = oculto). */
+  dwellIndicator(progress: number): Promise<void> {
+    return isTauri ? tauriInvoke("dwell_indicator", { progress }) : Promise.resolve();
+  },
+
+  setMuteOthers(on: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_mute_others", { on }) : Promise.resolve();
+  },
   setPhysicalPriority(on: boolean): Promise<void> {
     return isTauri ? tauriInvoke("set_physical_priority", { on }) : Promise.resolve();
   },

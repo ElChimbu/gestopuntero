@@ -2,10 +2,13 @@
 //! con SendInput; controla la multimedia y la pantalla completa; gestiona bandeja, atajo global,
 //! monitores, indicador en pantalla y estado de pausa (fuente de verdad).
 
+mod foreground;
 mod hotkey;
 mod monitors;
 #[cfg(windows)]
 mod fullscreen;
+#[cfg(windows)]
+mod audio_sessions;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
@@ -40,6 +43,9 @@ const MAIN_WINDOW: &str = "main";
 const HUD_WINDOW: &str = "hud";
 const HUD_W: f64 = 460.0;
 const HUD_H: f64 = 84.0;
+const DWELL_WINDOW: &str = "dwell";
+/// lado del anillo de permanencia (píxeles lógicos)
+const DWELL_SIZE: f64 = 48.0;
 /// Deben coincidir con `additionalBrowserArgs` de tauri.conf.json: todas las ventanas
 /// comparten el mismo entorno de WebView2.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
@@ -56,6 +62,10 @@ pub struct AppState {
     enabled: AtomicBool,
     quitting: AtomicBool,
     hud_enabled: AtomicBool,
+    /// el aplauso también silencia las apps que no se pausan
+    mute_others: AtomicBool,
+    /// archivo con las apps que silenció el aplauso (se restauran al salir o al reabrir)
+    muted_store: Mutex<Option<PathBuf>>,
     hotkey_status: Mutex<HotkeyStatus>,
     hotkey_service: OnceLock<HotkeyService>,
     toggle_item: Mutex<Option<MenuItem<Wry>>>,
@@ -232,14 +242,22 @@ fn spawn_system_thread(app: AppHandle, rx: Receiver<SysMsg>) {
                 let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
             }
             #[cfg(windows)]
-            let mut media_ctl = media::MediaController::default();
+            let mut media_ctl = {
+                let st = app.state::<AppState>();
+                let mut m = media::MediaController::new(st.muted_store.lock().unwrap().clone());
+                let n = m.restore_after_crash();
+                if n > 0 {
+                    append_log(&st, &format!("se devolvió el sonido a {n} app(s) que quedaron silenciadas"));
+                }
+                m
+            };
             for msg in rx {
                 let state = app.state::<AppState>();
                 match msg {
                     SysMsg::Action(SystemAction::MediaToggle) => {
                         #[cfg(windows)]
                         {
-                            let (text, tone) = match media_ctl.toggle() {
+                            let (text, tone) = match media_ctl.toggle(state.mute_others.load(Ordering::SeqCst)) {
                                 Ok(media::MediaOutcome::Paused(n)) => (format!("Pausado: {}", n.join(", ")), "ok"),
                                 Ok(media::MediaOutcome::Resumed(n)) => (format!("Reanudado: {}", n.join(", ")), "ok"),
                                 Ok(media::MediaOutcome::Nothing) => ("No hay multimedia sonando".to_string(), "info"),
@@ -335,6 +353,16 @@ async fn set_hotkey(id: String, app: AppHandle) -> Result<HotkeyStatus, String> 
 #[tauri::command]
 fn set_physical_priority(on: bool, state: State<'_, AppState>) {
     state.executor.set_physical_priority(on);
+}
+
+#[tauri::command]
+fn get_foreground_app() -> Option<foreground::ForegroundApp> {
+    foreground::current()
+}
+
+#[tauri::command]
+fn set_mute_others(on: bool, state: State<'_, AppState>) {
+    state.mute_others.store(on, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -435,6 +463,44 @@ fn position_hud(app: &AppHandle) {
     }
 }
 
+/// Anillo del clic por permanencia: como el indicador, transparente y sin tomar el foco ni los
+/// clics. Queda siempre «visible» pero vacío; solo se dibuja mientras cuenta.
+fn build_dwell(app: &tauri::App) -> tauri::Result<()> {
+    let w = WebviewWindowBuilder::new(app, DWELL_WINDOW, WebviewUrl::App("dwell.html".into()))
+        .title("GestoPuntero — permanencia")
+        .inner_size(DWELL_SIZE, DWELL_SIZE)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .focusable(false)
+        .visible(true)
+        .position(-10000.0, -10000.0)
+        .additional_browser_args(BROWSER_ARGS)
+        .build()?;
+    let _ = w.set_ignore_cursor_events(true);
+    Ok(())
+}
+
+/// Avance del clic por permanencia (0..1). Centra el anillo en el cursor real.
+#[tauri::command]
+async fn dwell_indicator(progress: f64, app: AppHandle) {
+    let Some(w) = app.get_webview_window(DWELL_WINDOW) else { return };
+    let p = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
+    #[cfg(windows)]
+    if p > 0.0 {
+        let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) } != 0 {
+            let size = w.outer_size().map(|s| (s.width as i32, s.height as i32)).unwrap_or((48, 48));
+            let _ = w.set_position(tauri::PhysicalPosition::new(pt.x - size.0 / 2, pt.y - size.1 / 2));
+        }
+    }
+    let _ = w.emit_to(DWELL_WINDOW, "dwell", p);
+}
+
 /// Indicador flotante: transparente, siempre visible, no toma el foco y deja pasar los clics.
 fn build_hud(app: &tauri::App) -> tauri::Result<()> {
     let w = WebviewWindowBuilder::new(app, HUD_WINDOW, WebviewUrl::App("hud.html".into()))
@@ -485,6 +551,8 @@ pub fn run() {
         enabled: AtomicBool::new(false), // la app arranca en pausa
         quitting: AtomicBool::new(false),
         hud_enabled: AtomicBool::new(true),
+        mute_others: AtomicBool::new(true),
+        muted_store: Mutex::new(None),
         hotkey_status: Mutex::new(HotkeyStatus {
             id: initial.id.into(),
             label: initial.label.into(),
@@ -529,6 +597,9 @@ pub fn run() {
             set_hotkey,
             set_physical_priority,
             set_hud_enabled,
+            set_mute_others,
+            get_foreground_app,
+            dwell_indicator,
             hud_message,
             set_autostart,
             release_all,
@@ -546,6 +617,10 @@ pub fn run() {
                 *state.log_path.lock().unwrap() = Some(dir.join("diagnostico.log"));
             }
             append_log(&state, "inicio de la aplicación (en pausa)");
+            if let Ok(dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                *state.muted_store.lock().unwrap() = Some(dir.join("apps-silenciadas.txt"));
+            }
 
             if let Some(rx) = state.sys_rx.lock().unwrap().take() {
                 spawn_system_thread(handle.clone(), rx);
@@ -571,6 +646,9 @@ pub fn run() {
             if let Err(e) = build_hud(app) {
                 append_log(&state, &format!("no se pudo crear el indicador en pantalla: {e}"));
             }
+            if let Err(e) = build_dwell(app) {
+                append_log(&state, &format!("no se pudo crear el anillo de permanencia: {e}"));
+            }
 
             // Monitores: avisar a la interfaz y reubicar el indicador cuando cambian.
             let mon_handle = handle.clone();
@@ -579,6 +657,12 @@ pub fn run() {
                 append_log(&st, &format!("monitores cambiaron: {}", list.len()));
                 position_hud(&mon_handle);
                 let _ = mon_handle.emit("monitors-changed", list);
+            });
+
+            // App al frente, para los perfiles por aplicación.
+            let fg_handle = handle.clone();
+            foreground::watch(move |app| {
+                let _ = fg_handle.emit_to(MAIN_WINDOW, "foreground-app", app);
             });
 
             // La ventana se crea oculta: así, al iniciar con Windows en la bandeja, no aparece
@@ -614,6 +698,14 @@ pub fn run() {
             let state = app.state::<AppState>();
             state.executor.set_enabled(false);
             state.executor.release_all_blocking(Duration::from_millis(300));
+            // Devolver el sonido a lo que silenció el aplauso.
+            #[cfg(windows)]
+            {
+                let store = state.muted_store.lock().unwrap().clone();
+                if store.as_ref().is_some_and(|p| p.exists()) {
+                    audio_sessions::AudioSessions::new(store).restore_after_crash();
+                }
+            }
         }
         _ => {}
     });

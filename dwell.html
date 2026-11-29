@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GestoPuntero — permanencia</title>
+    <style>
+      html, body { margin: 0; background: transparent; overflow: hidden; }
+      svg { display: block; width: 100vw; height: 100vh; opacity: 0; transition: opacity 80ms; }
+      svg.on { opacity: 1; }
+      .track { fill: none; stroke: rgba(13, 18, 20, 0.55); stroke-width: 7; }
+      .bar { fill: none; stroke: #2dd4bf; stroke-width: 4; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+    </style>
+  </head>
+  <body>
+    <svg id="ring" viewBox="0 0 48 48" aria-hidden="true">
+      <circle class="track" cx="24" cy="24" r="17" />
+      <circle class="bar" id="bar" cx="24" cy="24" r="17" pathLength="100" stroke-dasharray="0 100" />
+    </svg>
+    <script type="module" src="/src/dwell/dwell.ts"></script>
+  </body>
+</html>

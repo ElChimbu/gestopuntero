@@ -40,6 +40,8 @@ export interface HandFeatures {
   open: boolean;
   /** pulgar e índice en "L" con los otros dedos cerrados (gesto de marco) */
   lPose: boolean;
+  /** índice y medio extendidos, anular y meñique cerrados («V» o dos dedos): gesto de deslizar */
+  vPose: boolean;
   /** dirección del índice en la imagen espejada (unitaria, corrige el aspecto) */
   indexDir: Vec2;
   /** dirección del pulgar en la imagen espejada (unitaria) */
@@ -156,6 +158,14 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     lAngle > 35 &&
     lAngle < 145;
 
+  // «V» / dos dedos: el pulgar puede sujetar el anular y el meñique (eso no es clic derecho).
+  const vPose =
+    curl.index < 0.35 &&
+    curl.middle < 0.35 &&
+    curl.ring > 0.4 &&
+    curl.pinky > 0.5 &&
+    d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale > 0.6;
+
   return {
     pointer,
     indexMcp,
@@ -177,6 +187,7 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     fist,
     open,
     lPose,
+    vPose,
     indexDir,
     thumbDir,
     handedness: frame.handedness ?? null,

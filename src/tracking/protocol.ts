@@ -50,6 +50,8 @@ export interface FrameResult {
   events: TwoHandEvent[];
   /** avance del gesto de marco (0..1) */
   frameProgress: number;
+  /** avance del clic por permanencia (0..1) */
+  dwell: number;
   /** diagnóstico en pantalla (solo con la ventana visible) */
   debug: HandDebug[] | null;
   /** estado del gesto de marco para el diagnóstico */

@@ -128,6 +128,7 @@ function emptyResult(actions: Action[]): FromWorker {
     pointer: null,
     pinchRatio: null,
     armed: false,
+    dwell: 0,
     handVisible: false,
     hands: 0,
     landmarks: null,
@@ -170,6 +171,7 @@ function describeHand(f: HandFeatures, control: boolean): HandDebug {
   if (control) labels.push("controla");
   if (f.fist) labels.push("puño");
   else if (f.lPose) labels.push("L");
+  else if (f.vPose) labels.push("dos dedos");
   else if (f.open) labels.push("abierta");
   if (f.pinchRatio < close) labels.push("pinza índice");
   if (f.middlePinchRatio < close) labels.push("pulgar+medio");
@@ -259,6 +261,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       pointer: out.pointer,
       pinchRatio: out.pinchRatio,
       armed: out.armed,
+      dwell: out.dwell,
       handVisible: control !== null,
       hands: count,
       landmarks,
@@ -457,7 +460,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       if (c.engine) engine.setConfig(c.engine);
       if (c.twoHand) {
         twoHands.setConfig(c.twoHand);
-        const wanted = !!(c.twoHand.clap || c.twoHand.frame);
+        const wanted = !!(c.twoHand.clap || c.twoHand.frame || c.twoHand.zoom);
         if (wanted !== twoWanted) {
           twoWanted = wanted;
           void syncTwoHandLandmarker();

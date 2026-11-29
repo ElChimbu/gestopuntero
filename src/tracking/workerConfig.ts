@@ -11,7 +11,7 @@ export function pinchThresholds(close: number) {
 }
 
 export function wantsTwoHands(st: Settings): boolean {
-  return st.clap || st.frame;
+  return st.clap || st.frame || st.zoom;
 }
 
 export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWorker, { type: "config" }> {
@@ -31,12 +31,16 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
     rightClick: st.rightClick,
     middleClick: st.middleClick,
     clickMode: st.clickMode,
+    swipe: st.swipe,
+    swipeTarget: st.swipeTarget,
+    dwellClick: st.dwellClick,
+    dwellMs: st.dwellMs,
   };
   return {
     type: "config",
     config: {
       engine,
-      twoHand: { clap: st.clap, frame: st.frame, clapAudio: st.clapMic },
+      twoHand: { clap: st.clap, frame: st.frame, clapAudio: st.clapMic, zoom: st.zoom },
       controlHand: st.controlHand,
     },
   };

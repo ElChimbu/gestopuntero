@@ -6,7 +6,18 @@ import type { Action, ClickMode, EngineState } from "../engine/types";
  * llegan a Windows: así se prueba exactamente lo que después va a pasar al usarlo.
  */
 
-export type StepId = "open" | "pinchHold" | "pinchClick" | "snap" | "middle" | "right" | "fist" | "clap" | "frame";
+export type StepId =
+  | "open"
+  | "pinchHold"
+  | "pinchClick"
+  | "snap"
+  | "middle"
+  | "right"
+  | "fist"
+  | "swipe"
+  | "clap"
+  | "frame"
+  | "zoom";
 
 export interface PracticeStep {
   id: StepId;
@@ -25,6 +36,8 @@ export interface PracticeOptions {
   rightClick: boolean;
   clap: boolean;
   frame: boolean;
+  swipe?: boolean;
+  zoom?: boolean;
 }
 
 export interface PracticeFrame {
@@ -121,6 +134,14 @@ export class PracticeSession {
         needed: 1,
       },
       {
+        id: "swipe",
+        when: !!o.swipe,
+        title: "Deslizar",
+        instruction: "Extendé el índice y el medio (como una «V») y mové la mano rápido hacia un costado.",
+        hint: "Un movimiento corto y rápido, de unos dos anchos de mano. Los otros dedos, cerrados.",
+        needed: 1,
+      },
+      {
         id: "clap",
         when: o.clap,
         title: "Aplauso",
@@ -134,6 +155,14 @@ export class PracticeSession {
         title: "Marco",
         instruction: "Formá un rectángulo con dos «L» en esquinas opuestas y sostenelo un momento.",
         hint: "Mirá la línea «Marco:» de la vista previa: te dice qué falta.",
+        needed: 1,
+      },
+      {
+        id: "zoom",
+        when: !!o.zoom,
+        title: "Zoom",
+        instruction: "Cerrá los dos puños frente a la cámara y separalos para acercar (juntalos para alejar).",
+        hint: "Primero los dos puños quietos un instante, después separalos despacio.",
         needed: 1,
       },
     ];
@@ -227,6 +256,12 @@ export class PracticeSession {
         break;
       case "frame":
         if (has("fullscreenToggle")) this.hit(s);
+        break;
+      case "swipe":
+        if (has("swipe")) this.hit(s);
+        break;
+      case "zoom":
+        if (has("zoom")) this.hit(s);
         break;
     }
     this.prevState = f.state;

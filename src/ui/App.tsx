@@ -3,6 +3,7 @@ import type { MonitorInfo } from "../native/bridge";
 import { pipeline, type PipelineState } from "../tracking/pipeline";
 import type { Settings } from "../tracking/settings";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
+import { appName, type AppProfile } from "../tracking/appProfiles";
 import { Preview } from "./Preview";
 
 function useStore(): PipelineState {
@@ -11,6 +12,13 @@ function useStore(): PipelineState {
 
 function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" | "active"; detail: string } {
   if (!s.enabled) return { label: "En pausa", tone: "paused", detail: "El mouse no se mueve con la mano" };
+  if (s.appPaused) {
+    return {
+      label: "En pausa",
+      tone: "paused",
+      detail: `Gestos en pausa en ${appName(s.foregroundApp?.exe ?? "")} (perfil de la app). Cambiá de app para seguir.`,
+    };
+  }
   if (s.camera !== "running" || s.model !== "ready" || s.engineState === "searching" || s.engineState === "paused") {
     return {
       label: "Buscando mano",
@@ -91,6 +99,111 @@ function PracticePanel({ s }: { s: PipelineState }) {
           {p.finished ? "Cerrar" : "Terminar"}
         </button>
       </div>
+    </section>
+  );
+}
+
+/** Valor de un ajuste en un perfil de app: "" = igual que el ajuste general. */
+function OverrideSelect<T extends string | number | boolean>(props: {
+  label: string;
+  value: T | undefined;
+  general: string;
+  options: { value: T; label: string }[];
+  onChange: (v: T | undefined) => void;
+}) {
+  const idx = props.value === undefined ? "" : String(props.options.findIndex((o) => o.value === props.value));
+  return (
+    <label className="override">
+      <span>{props.label}</span>
+      <select
+        value={idx}
+        onChange={(e) => props.onChange(e.target.value === "" ? undefined : props.options[Number(e.target.value)].value)}
+      >
+        <option value="">General ({props.general})</option>
+        {props.options.map((o, i) => (
+          <option key={String(o.value)} value={String(i)}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const CLICK_LABEL: Record<Settings["clickMode"], string> = { both: "chasquido o pinza", snap: "solo chasquido", pinch: "solo pinza" };
+
+function AppProfilesCard({ s }: { s: PipelineState }) {
+  const st = s.settings;
+  const fg = s.foregroundApp;
+  const canAdd = fg && !fg.own && !st.appProfiles.some((p) => p.exe === fg.exe);
+  const upd = (p: AppProfile, patch: Partial<Omit<AppProfile, "exe">>) => pipeline.updateAppProfile(p.exe, patch);
+  return (
+    <section className="card">
+      <h2>Perfiles por aplicación</h2>
+      <p className="muted small">
+        {fg
+          ? `Trabajando en ${appName(fg.exe)}${s.appProfile ? " · usando su perfil" : " · ajustes generales"}.`
+          : "Cuando cambies de app, acá aparece cuál está al frente."}{" "}
+        Cada app puede tener su scroll, suavizado y clic, o dejar los gestos en pausa (por ejemplo, en un juego).
+      </p>
+      {canAdd && (
+        <div className="row">
+          <button className="btn" onClick={() => pipeline.addAppProfile(fg.exe)}>
+            Crear perfil para {appName(fg.exe)}
+          </button>
+        </div>
+      )}
+      {st.appProfiles.map((p) => (
+        <div key={p.exe} className={`app-profile${s.appProfile === p.exe ? " current" : ""}`}>
+          <div className="card-head">
+            <strong>{appName(p.exe)}</strong>
+            <span className="muted small">{p.exe}.exe</span>
+            <button className="btn btn-ghost small" onClick={() => pipeline.removeAppProfile(p.exe)}>
+              Quitar
+            </button>
+          </div>
+          <label className="toggle">
+            <input type="checkbox" checked={!!p.pause} onChange={(e) => upd(p, { pause: e.target.checked || undefined })} />
+            <span className="switch" aria-hidden />
+            <span>Pausar los gestos mientras esta app está al frente</span>
+          </label>
+          {!p.pause && (
+            <div className="override-grid">
+              <OverrideSelect
+                label="Velocidad del scroll"
+                value={p.scrollSpeed}
+                general={String(st.scrollSpeed)}
+                options={[4, 6, 8, 11, 14, 18].map((v) => ({ value: v, label: String(v) }))}
+                onChange={(v) => upd(p, { scrollSpeed: v })}
+              />
+              <OverrideSelect
+                label="Inercia del scroll"
+                value={p.scrollInertia}
+                general={st.scrollInertia ? "sí" : "no"}
+                options={[
+                  { value: true, label: "Sí" },
+                  { value: false, label: "No" },
+                ]}
+                onChange={(v) => upd(p, { scrollInertia: v })}
+              />
+              <OverrideSelect
+                label="Suavizado del puntero"
+                value={p.smoothing}
+                general={`${Math.round(st.smoothing * 100)} %`}
+                options={[0.25, 0.4, 0.55, 0.7, 0.85].map((v) => ({ value: v, label: `${Math.round(v * 100)} %` }))}
+                onChange={(v) => upd(p, { smoothing: v })}
+              />
+              <OverrideSelect
+                label="Clic izquierdo"
+                value={p.clickMode}
+                general={CLICK_LABEL[st.clickMode]}
+                options={(["both", "snap", "pinch"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
+                onChange={(v) => upd(p, { clickMode: v })}
+              />
+            </div>
+          )}
+        </div>
+      ))}
     </section>
   );
 }
@@ -405,6 +518,36 @@ export function App() {
               <p className="muted small">Se cambia solo cuando la mano se ve claramente más grande o más chica.</p>
             )}
             {s.calibrationWarning && !calibrating && <p className="warn">{s.calibrationWarning}</p>}
+            {s.drift && !calibrating && (
+              <div className={`drift ${s.drift.kind}`}>
+                <p className="small">
+                  {s.drift.kind === "applied"
+                    ? `La cámara parece haberse movido (${s.drift.reason}): corrí el área del perfil ${PROFILE_NAMES[s.drift.target]}.`
+                    : `La cámara parece haberse movido: ${s.drift.reason}.`}
+                </p>
+                <div className="row">
+                  {s.drift.kind === "suggested" && (
+                    <button className="btn" onClick={() => pipeline.applyDrift()}>
+                      Ajustar el área
+                    </button>
+                  )}
+                  {s.drift.kind === "applied" && (
+                    <button className="btn btn-ghost" onClick={() => pipeline.undoDrift()}>
+                      Deshacer
+                    </button>
+                  )}
+                  <button className="btn btn-ghost" onClick={() => pipeline.startCalibration(s.drift!.target)}>
+                    Recalibrar
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => pipeline.dismissDrift()}>
+                    Cerrar
+                  </button>
+                </div>
+              </div>
+            )}
+            <Toggle k="autoRecalibrate" s={s}>
+              Si la cámara se mueve, ajustar el área sola (se puede deshacer)
+            </Toggle>
             {s.calibPhase === "done" && <p className="ok">{s.calibMessage}</p>}
             {calibrating && (
               <div className="row">
@@ -461,12 +604,43 @@ export function App() {
                 <option value="pinch">Solo pinza</option>
               </select>
             </label>
+            <Toggle k="dwellClick" s={s}>
+              Clic por permanencia: dejar el cursor quieto hace clic (aparece un anillo alrededor del cursor)
+            </Toggle>
+            {st.dwellClick && (
+              <Slider
+                label="Tiempo quieto para el clic"
+                value={st.dwellMs}
+                min={500}
+                max={2000}
+                step={100}
+                format={(v) => `${(v / 1000).toFixed(1)} s`}
+                ends={["Rápido", "Pausado"]}
+                onChange={(v) => pipeline.setSetting("dwellMs", v)}
+              />
+            )}
             <Toggle k="middleClick" s={s}>
               Clic central (rueda): tocar pulgar + medio y separar
             </Toggle>
             <Toggle k="rightClick" s={s}>
               Clic derecho: pulgar + anular
             </Toggle>
+            <Toggle k="swipe" s={s}>
+              Deslizar: índice y medio extendidos y mover la mano rápido de costado
+            </Toggle>
+            {st.swipe && (
+              <label className="field">
+                <span>Al deslizar, cambiar de</span>
+                <select
+                  value={st.swipeTarget}
+                  onChange={(e) => pipeline.setSetting("swipeTarget", e.target.value as Settings["swipeTarget"])}
+                >
+                  <option value="tabs">Pestaña (Ctrl + Tab)</option>
+                  <option value="desktops">Escritorio virtual (Ctrl + Win + flechas)</option>
+                  <option value="history">Página: atrás / adelante</option>
+                </select>
+              </label>
+            )}
           </section>
 
           <section className="card">
@@ -492,6 +666,8 @@ export function App() {
             </Toggle>
           </section>
 
+          <AppProfilesCard s={s} />
+
           <section className="card">
             <h2>Dos manos</h2>
             <Toggle k="clap" s={s}>
@@ -499,6 +675,9 @@ export function App() {
             </Toggle>
             {st.clap && (
               <>
+                <Toggle k="clapMute" s={s}>
+                  Silenciar también lo que no se pausa (juegos, reproductores viejos…); el siguiente aplauso le devuelve el sonido
+                </Toggle>
                 <Toggle k="clapMic" s={s}>
                   Escuchar el aplauso con el micrófono (más confiable; no graba)
                 </Toggle>
@@ -517,6 +696,9 @@ export function App() {
             )}
             <Toggle k="frame" s={s}>
               Marco: pantalla completa del video
+            </Toggle>
+            <Toggle k="zoom" s={s}>
+              Zoom: los dos puños cerrados, separarlos acerca y juntarlos aleja (Ctrl + rueda)
             </Toggle>
             <label className="field">
               <span>Mano que mueve el cursor</span>

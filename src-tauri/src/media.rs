@@ -1,9 +1,13 @@
 //! Aplauso → pausar / reanudar la multimedia, con los Controles de Transporte de Medios del
 //! sistema (GlobalSystemMediaTransportControls). Es lo mismo que usa el panel de volumen de
 //! Windows: funciona con Spotify, navegadores (YouTube, Netflix…), Reproductor multimedia, VLC
-//! moderno y cualquier app que se registre en él.
+//! moderno y cualquier app que se registre en él. Lo que siga sonando después (juegos,
+//! reproductores viejos, llamadas…) se silencia desde el Mezclador de volumen.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use crate::audio_sessions::AudioSessions;
 
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
@@ -12,11 +16,11 @@ use windows::Media::Control::{
 };
 
 /// Recuerda qué apps pausó el último aplauso para poder reanudarlas con el siguiente.
-#[derive(Default)]
 pub struct MediaController {
     manager: Option<Manager>,
     paused_by_us: Vec<String>,
     paused_at: Option<Instant>,
+    audio: AudioSessions,
 }
 
 /// Lo que pasó, para mostrarlo en pantalla.
@@ -47,6 +51,16 @@ fn friendly(app_id: &str) -> String {
 }
 
 impl MediaController {
+    /// `muted_store`: archivo donde se anotan las apps silenciadas (ver audio_sessions.rs).
+    pub fn new(muted_store: Option<PathBuf>) -> Self {
+        Self { manager: None, paused_by_us: Vec::new(), paused_at: None, audio: AudioSessions::new(muted_store) }
+    }
+
+    /// Devuelve el sonido a lo que haya quedado silenciado de una ejecución anterior.
+    pub fn restore_after_crash(&mut self) -> usize {
+        self.audio.restore_after_crash()
+    }
+
     fn manager(&mut self) -> windows::core::Result<&Manager> {
         if self.manager.is_none() {
             self.manager = Some(Manager::RequestAsync()?.join()?);
@@ -63,34 +77,56 @@ impl MediaController {
         Ok(out)
     }
 
-    /// Si algo suena, lo pausa todo. Si no suena nada, reanuda lo que pausó el aplauso anterior.
-    pub fn toggle(&mut self) -> Result<MediaOutcome, String> {
-        let result = self.toggle_inner();
-        if result.is_err() {
-            self.manager = None; // se recrea en el próximo intento
-        }
-        result.map_err(|e| format!("No se pudo controlar la multimedia: {e}"))
+    /// Si algo suena, lo pausa todo (y con `mute_others` silencia lo que no se pausó). Si no suena
+    /// nada, reanuda y devuelve el sonido a lo que pausó o silenció el aplauso anterior.
+    pub fn toggle(&mut self, mute_others: bool) -> Result<MediaOutcome, String> {
+        // Los controles multimedia pueden fallar (servicio reiniciándose) sin que eso impida
+        // silenciar o desilenciar.
+        let sessions = match self.sessions() {
+            Ok(s) => s,
+            Err(e) => {
+                self.manager = None; // se recrea en el próximo intento
+                if !mute_others {
+                    return Err(format!("No se pudo controlar la multimedia: {e}"));
+                }
+                Vec::new()
+            }
+        };
+        self.toggle_with(&sessions, mute_others)
+            .map_err(|e| format!("No se pudo controlar la multimedia: {e}"))
     }
 
-    fn toggle_inner(&mut self) -> windows::core::Result<MediaOutcome> {
-        let sessions = self.sessions()?;
+    fn toggle_with(&mut self, sessions: &[Session], mute_others: bool) -> windows::core::Result<MediaOutcome> {
         let mut paused = Vec::new();
-        for s in &sessions {
+        for s in sessions {
             if s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing && s.TryPauseAsync()?.join()? {
                 paused.push(s.SourceAppUserModelId()?.to_string());
             }
         }
-        if !paused.is_empty() {
-            let names = paused.iter().map(|a| friendly(a)).collect();
-            self.paused_by_us = paused;
-            self.paused_at = Some(Instant::now());
-            return Ok(MediaOutcome::Paused(names));
+        let others_sounding = mute_others && paused.is_empty() && self.audio.anything_sounding();
+        if !paused.is_empty() || others_sounding {
+            // mute_sounding mide durante 300 ms: le da tiempo a lo pausado a callarse.
+            let muted = if mute_others { self.audio.mute_sounding() } else { Vec::new() };
+            let mut names: Vec<String> = paused.iter().map(|a| friendly(a)).collect();
+            for m in muted {
+                let n = format!("{} (silenciado)", m.name);
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            if !paused.is_empty() {
+                self.paused_by_us = paused;
+                self.paused_at = Some(Instant::now());
+            }
+            if !names.is_empty() {
+                return Ok(MediaOutcome::Paused(names));
+            }
         }
 
+        let mut resumed = Vec::new();
         let recent = self.paused_at.is_some_and(|t| t.elapsed() < RESUME_WINDOW);
         if recent && !self.paused_by_us.is_empty() {
-            let mut resumed = Vec::new();
-            for s in &sessions {
+            for s in sessions {
                 let id = s.SourceAppUserModelId()?.to_string();
                 if self.paused_by_us.contains(&id)
                     && s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Paused
@@ -99,11 +135,19 @@ impl MediaController {
                     resumed.push(friendly(&id));
                 }
             }
-            self.paused_by_us.clear();
-            self.paused_at = None;
-            if !resumed.is_empty() {
-                return Ok(MediaOutcome::Resumed(resumed));
+        }
+        self.paused_by_us.clear();
+        self.paused_at = None;
+        // Lo silenciado se restaura siempre, aunque haya pasado más de una hora.
+        if self.audio.has_muted() {
+            for m in self.audio.unmute_ours() {
+                if !resumed.contains(&m.name) {
+                    resumed.push(m.name);
+                }
             }
+        }
+        if !resumed.is_empty() {
+            return Ok(MediaOutcome::Resumed(resumed));
         }
         Ok(MediaOutcome::Nothing)
     }

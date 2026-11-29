@@ -833,3 +833,53 @@ select {
 .practice-steps li.skipped {
   text-decoration: line-through;
 }
+
+/* perfiles por aplicación */
+.app-profile {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel-2);
+}
+.app-profile.current {
+  border-color: var(--accent);
+}
+.app-profile .card-head {
+  gap: 8px;
+}
+.app-profile .card-head strong {
+  flex: 1;
+}
+.override-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 12px;
+}
+.override {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.override select {
+  width: 100%;
+}
+
+/* cámara movida */
+.drift {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--panel-2);
+}
+.drift.suggested {
+  border-left-color: var(--warn);
+}
