@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verificar": "node scripts/verificar.mjs",
     "tauri": "tauri",
     "app:dev": "npm run assets && tauri dev",
     "app:build": "npm run assets && tauri build"
