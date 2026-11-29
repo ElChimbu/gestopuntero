@@ -161,8 +161,6 @@ class Pipeline {
   private readonly qualityMon = new QualityMonitor();
   private readonly calib = new CornerCalibrator();
   private readonly drift = new DriftMonitor();
-  /** corrimiento automático detectado con el cursor ocupado (pinza, arrastre, scroll): espera */
-  private pendingDrift: { target: ProfileId; oldRect: CalibrationRect; newRect: CalibrationRect; reason: string } | null = null;
   /** perfil de app con el que se mandó la configuración al worker */
   private appliedAppProfile: AppProfile | null = null;
   private practiceSession: PracticeSession | null = null;
@@ -591,20 +589,9 @@ class Pipeline {
 
   // ─────────────────────────── recalibración automática ───────────────────────────
 
-  private onDrift(
-    target: ProfileId,
-    oldRect: CalibrationRect,
-    newRect: CalibrationRect,
-    reason: string,
-    state: EngineState,
-  ) {
+  /** El worker aplica el área nueva recién con el cursor libre (ver calibrationGate.ts). */
+  private onDrift(target: ProfileId, oldRect: CalibrationRect, newRect: CalibrationRect, reason: string) {
     const auto = this.settings.autoRecalibrate;
-    // Cambiar el área reinicia el filtro del motor: con un botón apretado o un scroll el cursor
-    // saltaría. Se pospone hasta que el cursor esté libre.
-    if (auto && state !== "pointing" && state !== "searching") {
-      this.pendingDrift = { target, oldRect, newRect, reason };
-      return;
-    }
     if (auto) this.setProfileRect(target, newRect);
     this.store.set({ drift: { kind: auto ? "applied" : "suggested", target, oldRect, newRect, reason, at: Date.now() } });
     void native.hudMessage(
@@ -654,10 +641,7 @@ class Pipeline {
 
   /** Aplica la calibración de un perfil (o el área por defecto si no hay o no coincide el formato). */
   private applyProfile(id: ProfileId | null, resetDrift = true) {
-    if (resetDrift) {
-      this.drift.reset(performance.now());
-      this.pendingDrift = null;
-    }
+    if (resetDrift) this.drift.reset(performance.now());
     const cal = id ? this.store.get().profiles.profiles[id] ?? null : null;
     const mismatch = aspectMismatch(cal, this.aspect);
     // Con otra proporción el alcance guardado no coincide: se usa el área por defecto y se avisa.
@@ -825,13 +809,7 @@ class Pipeline {
       st.activeProfile
     ) {
       const shift = this.drift.feed(r.pointer, st.calibration.rect, t);
-      if (shift) this.onDrift(st.activeProfile, st.calibration.rect, shift.rect, shift.reason, r.state);
-    }
-    // Un corrimiento automático que quedó esperando se aplica cuando el cursor vuelve a estar libre.
-    if (this.pendingDrift && (r.state === "pointing" || r.state === "searching")) {
-      const p = this.pendingDrift;
-      this.pendingDrift = null;
-      this.onDrift(p.target, p.oldRect, p.newRect, p.reason, r.state);
+      if (shift) this.onDrift(st.activeProfile, st.calibration.rect, shift.rect, shift.reason);
     }
 
     // Perfil automático según el tamaño de la mano (no durante la calibración ni la práctica)

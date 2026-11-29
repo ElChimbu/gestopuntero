@@ -13,6 +13,7 @@ import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
 import type { FromWorker, HandDebug, ToWorker } from "./protocol";
 import { DetectorScheduler, Doze } from "./scheduler";
+import { cursorBusy, DeferredCalibration } from "./calibrationGate";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -43,6 +44,9 @@ const gpuFailures: number[] = [];
 const ERRORS_BEFORE_RECREATE = 8;
 const engine = new GestureEngine();
 const twoHands = new TwoHandGestures();
+// Una calibración nueva en plena pinza o scroll espera al primer cuadro con el cursor libre.
+const calibGate = new DeferredCalibration((rect) => engine.setCalibration(rect));
+const engineBusy = () => cursorBusy(engine.currentState, engine.isButtonDown);
 let controlPref: ControlHandPref = "auto";
 let lastControl: Vec2 | null = null;
 let visible = true;
@@ -237,6 +241,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       events = two.events;
     }
   }
+  calibGate.flush(engineBusy());
   const out = engine.updateFeatures(control, t);
   const actions = [...out.actions, ...twoActions];
   procAvg = procAvg * 0.9 + (performance.now() - t0) * 0.1;
@@ -313,6 +318,7 @@ function stopStream() {
 function emitRelease() {
   const actions = engine.forceRelease();
   twoHands.reset();
+  calibGate.flush(engineBusy());
   if (actions.length || enabled) post(emptyResult(actions));
 }
 
@@ -470,13 +476,14 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     }
     case "calibration":
-      engine.setCalibration(msg.rect);
+      calibGate.offer(msg.rect, engineBusy());
       break;
     case "enabled": {
       enabled = msg.enabled;
       doze.wake(performance.now());
       twoHands.reset();
       post(emptyResult(engine.setEnabled(msg.enabled)));
+      calibGate.flush(engineBusy());
       break;
     }
     case "visible":

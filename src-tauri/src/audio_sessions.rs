@@ -164,40 +164,40 @@ impl AudioSessions {
         out
     }
 
-    /// Devuelve el sonido a lo que silenciamos (solo esas instancias, no otras de la misma app).
+    /// Devuelve el sonido a lo que silenciamos (no a otras sesiones de la misma app).
+    ///
+    /// Regla: una entrada cuya instancia sigue viva se restaura por instancia. Una entrada sin
+    /// instancia viva (la app se cerró y quizá se reabrió; Windows puede recordar el silencio por
+    /// app) se restaura por identificador estable, pero solo si ninguna otra instancia viva de ese
+    /// estable está en nuestro mapa (caso simple: la app se reinició) y solo las sesiones que estén
+    /// silenciadas. Si no aparece nada, la entrada se descarta.
     pub fn unmute_ours(&mut self) -> Vec<Muted> {
-        self.unmute(false)
-    }
-
-    /// `by_stable`: además de por instancia, restaura por identificador estable las entradas cuya
-    /// instancia ya no existe (la app se reinició). Solo se usa tras un cierre brusco.
-    fn unmute(&mut self, by_stable: bool) -> Vec<Muted> {
         if self.muted.is_empty() {
             return Vec::new();
         }
         let mut out = Vec::new();
         if let Ok(list) = self.sessions() {
             let live: HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
-            let orphans: HashSet<&str> = if by_stable {
-                self.muted
-                    .iter()
-                    .filter(|(id, st)| !live.contains(id.as_str()) && !st.is_empty())
-                    .map(|(_, st)| st.as_str())
-                    .collect()
-            } else {
-                HashSet::new()
-            };
-            let targets = list
+            // estables con alguna instancia nuestra todavía viva: ahí no se adivina
+            let live_ours: HashSet<&str> =
+                self.muted.iter().filter(|(id, _)| live.contains(id.as_str())).map(|(_, st)| st.as_str()).collect();
+            let orphans: HashSet<&str> = self
+                .muted
                 .iter()
-                .filter(|s| self.muted.contains_key(&s.id) || (!s.stable.is_empty() && orphans.contains(s.stable.as_str())));
-            for s in targets {
-                let ok = unsafe { s.control.cast::<ISimpleAudioVolume>().and_then(|v| v.SetMute(false, std::ptr::null())) }.is_ok();
-                if ok {
+                .filter(|(id, st)| !live.contains(id.as_str()) && !st.is_empty() && !live_ours.contains(st.as_str()))
+                .map(|(_, st)| st.as_str())
+                .collect();
+            for s in &list {
+                let Ok(vol) = s.control.cast::<ISimpleAudioVolume>() else { continue };
+                let target = self.muted.contains_key(&s.id)
+                    || (!s.stable.is_empty()
+                        && orphans.contains(s.stable.as_str())
+                        && unsafe { vol.GetMute() }.map(|m| m.as_bool()).unwrap_or(false));
+                if target && unsafe { vol.SetMute(false, std::ptr::null()) }.is_ok() {
                     out.push(Muted { name: process_name(s.pid).unwrap_or_else(|| "una app".into()) });
                 }
             }
         }
-        // Lo que ya no existe (app cerrada) no hace falta restaurarlo.
         self.muted.clear();
         self.save();
         out
@@ -221,7 +221,7 @@ impl AudioSessions {
                 None => (l.to_string(), l.to_string()),
             })
             .collect();
-        self.unmute(true).len()
+        self.unmute_ours().len()
     }
 
     fn save(&self) {

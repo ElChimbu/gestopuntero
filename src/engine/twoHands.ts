@@ -108,6 +108,7 @@ export class TwoHandGestures {
     this.frameLatched = false;
     this.zoomSince = null;
     this.zoomRef = null;
+    this.firstFistAt = null;
   }
 
   /** ¿Hay un zoom con los puños en curso? */
@@ -239,7 +240,8 @@ export class TwoHandGestures {
     const both = hands.length >= 2 && hands[0].fist && hands[1].fist;
     if (!both) {
       // un par de cuadros dudosos no cortan el gesto
-      if (this.zoomRef !== null && t - this.zoomLastSeen < 200) return true;
+      // (tampoco durante la espera inicial: si no, al volver el par el chequeo «tarde» lo bloquea)
+      if ((this.zoomRef !== null || this.zoomSince !== null) && t - this.zoomLastSeen < 200) return true;
       this.zoomSince = null;
       this.zoomRef = null;
       return false;

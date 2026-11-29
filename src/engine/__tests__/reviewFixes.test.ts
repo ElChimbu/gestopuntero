@@ -242,4 +242,28 @@ describe("zoom: no se arma desde un puño que ya estaba", () => {
     for (const p of [0.9, 0.6, 0.3, 0.15, 0.15, 0.15]) h.hand({ x: 0.5, y: 0.35, pinch: p });
     expect(of(h.log, "leftDown")).toHaveLength(1);
   });
+
+  it("reiniciar (pausa y reactivar) olvida el puño que se veía antes", () => {
+    const g = new TwoHandGestures();
+    let t = 1000;
+    const a = (pose: "fist" | "point") => feat({ x: 0.6, y: 0.5, pose });
+    const b = (pose: "fist" | "point") => feat({ x: 0.4, y: 0.5, pose, hand: "Left" });
+    for (let i = 0; i < 10; i++) g.update([a("fist"), b("point")], (t += FRAME_MS)); // puño a la vista
+    g.reset(); // pausa: el worker deja de llamar a update y al reactivar reinicia
+    t += 2000;
+    for (let i = 0; i < 8; i++) g.update([a("fist"), b("fist")], (t += FRAME_MS)); // los dos a la vez
+    expect(g.zooming()).toBe(true);
+  });
+
+  it("un cuadro sin el par durante la espera inicial no bloquea el zoom", () => {
+    const g = new TwoHandGestures();
+    let t = 1000;
+    const a = (pose: "fist" | "point") => feat({ x: 0.6, y: 0.5, pose });
+    const b = (pose: "fist" | "point") => feat({ x: 0.4, y: 0.5, pose, hand: "Left" });
+    for (let i = 0; i < 8; i++) g.update([a("fist"), b("point")], (t += FRAME_MS)); // ~260 ms antes
+    for (let i = 0; i < 2; i++) g.update([a("fist"), b("fist")], (t += FRAME_MS)); // se forma el par
+    expect(g.update([a("fist")], (t += FRAME_MS)).busy).toBe(true); // la detección pierde una mano
+    for (let i = 0; i < 6; i++) g.update([a("fist"), b("fist")], (t += FRAME_MS));
+    expect(g.zooming()).toBe(true);
+  });
 });
