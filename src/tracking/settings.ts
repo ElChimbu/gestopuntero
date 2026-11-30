@@ -1,5 +1,5 @@
 import { sanitizeProfiles, type AppProfile } from "./appProfiles";
-import type { CalibrationRect, ClickMode, MonitorMode, SwipeTarget } from "../engine/types";
+import { CLICK_MODES, type CalibrationRect, type ClickMode, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
 
 // Persistencia local (localStorage del WebView, guardado en el perfil de la app).
@@ -96,7 +96,10 @@ export function loadSettings(): Settings {
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
     const stored = JSON.parse(raw) as Partial<Settings>;
-    return { ...DEFAULT_SETTINGS, ...stored, appProfiles: sanitizeProfiles(stored.appProfiles) };
+    const s = { ...DEFAULT_SETTINGS, ...stored, appProfiles: sanitizeProfiles(stored.appProfiles) };
+    // un modo de clic desconocido (config de otra versión) vuelve al de siempre
+    if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
+    return s;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

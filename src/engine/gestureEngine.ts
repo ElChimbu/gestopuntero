@@ -32,10 +32,11 @@ interface HistoryEntry {
   t: number;
   x: number;
   y: number;
-  ratio: number;
+  /** métrica del botón izquierdo en ese cuadro (pinza o gatillo, según el modo) */
+  press: number;
 }
 
-const HISTORY_MS = 400;
+const HISTORY_MS = 500;
 const MOVE_EPSILON = 1e-4;
 /** distancia de pantalla que hay que mover la mano para absorber ~63 % de un desfase */
 const OFFSET_ABSORB_DISTANCE = 0.05;
@@ -56,6 +57,8 @@ const MIDDLE_CLICK_MAX_MS = 700;
 const SNAP_MAX_HOLD_MS = 3000;
 /** pausa mínima entre chasquidos (permite el doble clic: Windows da 500 ms) */
 const TAP_REARM_MS = 60;
+/** gatillo: el índice tiene que seguir apuntando (más flexión que esto ya es un puño a medias) */
+const PISTOL_INDEX_CURL = 0.45;
 /** scroll con el puño */
 const SCROLL_AXIS_LOCK_PALMS = 0.12;
 const SCROLL_DEADBAND_PALMS = 0.006;
@@ -88,6 +91,14 @@ export class GestureEngine {
   private ratioHist: number[] = [];
   private middleHist: number[] = [];
   private ringHist: number[] = [];
+  private triggerHist: number[] = [];
+  /**
+   * Métrica del botón izquierdo en este cuadro: relación de pinza, o la del gatillo en modo
+   * pistola. Arma, presiona, suelta y alimenta el retroceso del clic.
+   */
+  private press = 1;
+  /** igual que `press` pero sin la demora de la mediana (lo que guarda el historial) */
+  private pressOnset = 1;
 
   // toques con pulgar + medio/anular y chasquido
   private tap: { finger: "middle" | "ring"; start: number; frames: number; curlSum: number; pos: Vec2 } | null = null;
@@ -115,6 +126,8 @@ export class GestureEngine {
   private pinchBlockedUntil = 0;
   private lastSeenT: number | null = null;
   private lastT: number | null = null;
+  /** duración media de un cuadro (el retroceso del clic se mide también en cuadros) */
+  private frameMs = 33;
 
   // scroll con el puño
   private fistCount = 0;
@@ -151,6 +164,15 @@ export class GestureEngine {
 
   get currentState(): EngineState {
     return this.state;
+  }
+
+  private get pistol(): boolean {
+    return this.cfg.clickMode === "pistol";
+  }
+
+  /** Umbral de apertura del botón izquierdo según el modo: por encima, la mano está «neutra». */
+  private get pressOpen(): number {
+    return this.pistol ? this.cfg.triggerOpenRatio : this.cfg.pinchOpenRatio;
   }
 
   /**
@@ -240,6 +262,7 @@ export class GestureEngine {
 
     this.lastSeenT = tMs;
     const dt = this.lastT === null ? 33 : Math.min(Math.max(tMs - this.lastT, 1), 100);
+    if (this.lastT !== null) this.frameMs += (dt - this.frameMs) * 0.2;
     this.lastT = tMs;
 
     if (this.state === "searching") {
@@ -253,6 +276,11 @@ export class GestureEngine {
     const ratio = this.median(this.ratioHist, features.pinchRatio);
     const middleRatio = this.median(this.middleHist, features.middlePinchRatio);
     const ringRatio = this.median(this.ringHist, features.ringPinchRatio);
+    const trigger = this.median(this.triggerHist, features.triggerRatio);
+    this.press = this.pistol ? trigger : ratio;
+    // Para el retroceso del clic cuenta el primer cuadro en que los dedos empiezan a cerrarse: la
+    // mediana llega un cuadro tarde (~70 ms a 14 fps) y en ese cuadro la mano ya se corrió.
+    this.pressOnset = Math.min(this.press, this.pistol ? features.triggerRatio : features.pinchRatio);
 
     const pointer = this.stablePointer(features, ratio);
     const unit = mapToUnit(pointer, this.calib);
@@ -262,7 +290,9 @@ export class GestureEngine {
     const fp = this.filter.filter(tr.x + ux * tr.w, tr.y + uy * tr.h, tMs);
 
     if (!this.armed) {
-      this.neutralCount = ratio > this.cfg.pinchOpenRatio && !features.fist ? this.neutralCount + 1 : 0;
+      // En modo pistola «neutra» es el gatillo cargado (pulgar levantado): con el pulgar apoyado
+      // en reposo no se dispara nada hasta levantarlo.
+      this.neutralCount = this.press > this.pressOpen && !features.fist ? this.neutralCount + 1 : 0;
       if (this.neutralCount >= this.cfg.neutralFrames) this.armed = true;
     }
 
@@ -304,7 +334,7 @@ export class GestureEngine {
         this.fistBlocked = true;
         this.pinchBlockedUntil = Math.max(this.pinchBlockedUntil, this.suspendUntil + this.cfg.postScrollPinchBlockMs);
       }
-      this.holdCursor(fp, tMs, ratio);
+      this.holdCursor(fp, tMs);
       this.prevFiltered = fp;
       return this.output(actions, features, pointer, ratio);
     }
@@ -323,7 +353,7 @@ export class GestureEngine {
         this.tap = null;
         this.tapRelease = null;
         this.pendingSnap = null;
-        this.holdCursor(fp, tMs, ratio);
+        this.holdCursor(fp, tMs);
         this.prevFiltered = fp;
         return this.output(actions, features, pointer, ratio);
       }
@@ -337,7 +367,7 @@ export class GestureEngine {
         break;
       case "pinching":
       case "dragging":
-        this.stepPressed(actions, ratio, fp, tMs);
+        this.stepPressed(actions, fp, tMs);
         break;
       case "scrolling":
         this.stepScrolling(actions, features, fp, tMs, dt);
@@ -384,7 +414,8 @@ export class GestureEngine {
 
     this.emitInertia(actions, dt);
 
-    const snapOn = cfg.clickMode !== "pinch";
+    const snapOn = cfg.clickMode === "snap" || cfg.clickMode === "both";
+    const pistol = this.pistol;
     const fistish = f.fist || this.fistCount > 0;
 
     // ── chasquido confirmado: un cuadro más para descartar que se esté formando un puño ──
@@ -400,7 +431,7 @@ export class GestureEngine {
         this.afterGestureClick(pos, fp, t, 450);
         return;
       }
-      this.holdCursor(fp, t, ratio);
+      this.holdCursor(fp, t);
       return;
     }
 
@@ -410,7 +441,7 @@ export class GestureEngine {
       if (snapOn && jump > SNAP_CURL_JUMP && !f.fist) {
         this.pendingSnap = { t: this.tapRelease.t, pos: this.tapRelease.pos, frames: 0 };
         this.tapRelease = null;
-        this.holdCursor(fp, t, ratio);
+        this.holdCursor(fp, t);
         return;
       }
       if (t - this.tapRelease.t >= TAP_DECIDE_MS) {
@@ -422,7 +453,7 @@ export class GestureEngine {
           return;
         }
       } else {
-        this.holdCursor(fp, t, ratio);
+        this.holdCursor(fp, t);
         return;
       }
     }
@@ -433,12 +464,23 @@ export class GestureEngine {
     const pinchFree = this.armed && t >= this.pinchBlockedUntil;
     const tapFree = this.tapArmed && t >= this.tapBlockedUntil;
     let contact: "index" | "middle" | "ring" | null = null;
-    const min = Math.min(ratio, middleRatio, ringRatio);
-    if (min < cfg.pinchCloseRatio) {
-      if (min === ratio) contact = pinchFree && !fistLike ? "index" : null;
-      else if (tapFree && !fistish) {
-        // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho.
-        contact = min === middleRatio ? "middle" : cfg.swipe && f.vPose ? null : "ring";
+    const tapContact = (m: number): "middle" | "ring" | null =>
+      // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho.
+      m === middleRatio ? "middle" : cfg.swipe && f.vPose ? null : "ring";
+    if (pistol) {
+      // Gatillo: el pulgar baja contra el costado del índice, que sigue apuntando. La pinza no
+      // hace clic en este modo; los toques con medio y anular siguen, y gana el dedo más cerca.
+      const tapMin = Math.min(middleRatio, ringRatio);
+      if (this.press < cfg.triggerCloseRatio && this.press <= tapMin) {
+        contact = pinchFree && !fistish && f.curl.index < PISTOL_INDEX_CURL ? "index" : null;
+      } else if (tapMin < cfg.pinchCloseRatio && tapFree && !fistish) {
+        contact = tapContact(tapMin);
+      }
+    } else {
+      const min = Math.min(ratio, middleRatio, ringRatio);
+      if (min < cfg.pinchCloseRatio) {
+        if (min === ratio) contact = pinchFree && !fistLike ? "index" : null;
+        else if (tapFree && !fistish) contact = tapContact(min);
       }
     }
     let restingTap = false;
@@ -452,7 +494,7 @@ export class GestureEngine {
           start: t,
           frames: 0,
           curlSum: 0,
-          pos: this.positionAt(t - cfg.pressLookbackMs) ?? this.cursor ?? this.constrain(fp),
+          pos: this.positionAt(t - this.pressLookback()) ?? this.cursor ?? this.constrain(fp),
         };
       }
       this.tap.frames++;
@@ -466,7 +508,7 @@ export class GestureEngine {
         return;
       }
       if (t - this.tap.start < TAP_FREEZE_MS) {
-        this.holdCursor(fp, t, ratio); // cursor quieto mientras los dedos se tocan
+        this.holdCursor(fp, t); // cursor quieto mientras los dedos se tocan
         return;
       }
       // Pulgar apoyado hace rato: el cursor vuelve a moverse (y el clic, si llega, va donde esté).
@@ -490,7 +532,7 @@ export class GestureEngine {
           this.pendingSnap = { t, pos: tap.pos, frames: 0 };
           this.tapRelease = null;
         }
-        this.holdCursor(fp, t, ratio);
+        this.holdCursor(fp, t);
         return;
       }
     }
@@ -502,7 +544,8 @@ export class GestureEngine {
     // ── pinza pulgar-índice ──
     // Con los otros tres dedos muy cerrados y el índice curvándose, la mano puede estar
     // formando un puño: pedimos un par de frames más antes de presionar.
-    const risky = f.curl.middle > 0.8 && f.curl.ring > 0.8 && f.curl.pinky > 0.8 && f.curl.index > 0.45;
+    // (En el gatillo el índice está estirado: no es riesgo.)
+    const risky = !pistol && f.curl.middle > 0.8 && f.curl.ring > 0.8 && f.curl.pinky > 0.8 && f.curl.index > 0.45;
     this.closeCount = contact === "index" ? this.closeCount + 1 : 0;
     const needed = cfg.pinchConfirmFrames + (risky ? 2 : 0);
 
@@ -531,7 +574,7 @@ export class GestureEngine {
     if (settling && this.cursor) {
       // Cursor quieto mientras los dedos terminan de moverse y el filtro converge.
       this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
-      this.record(t, this.cursor, ratio);
+      this.record(t, this.cursor);
       return;
     }
 
@@ -547,7 +590,7 @@ export class GestureEngine {
 
     const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
     this.emitMove(actions, target);
-    this.record(t, target, ratio);
+    this.record(t, target);
     if (restingTap && this.tap) this.tap.pos = target;
   }
 
@@ -573,10 +616,10 @@ export class GestureEngine {
   }
 
   /** Mantiene el cursor quieto en este cuadro (reanclando el desfase para no saltar después). */
-  private holdCursor(fp: Vec2, t: number, ratio: number): void {
+  private holdCursor(fp: Vec2, t: number): void {
     if (!this.cursor) this.cursor = this.constrain(fp);
     this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
-    this.record(t, this.cursor, ratio);
+    this.record(t, this.cursor);
   }
 
   /** Tras un clic por gesto: cursor asentado y, opcionalmente, pinza bloqueada un momento. */
@@ -597,9 +640,9 @@ export class GestureEngine {
     this.history = [];
   }
 
-  private stepPressed(actions: Action[], ratio: number, fp: Vec2, t: number): void {
+  private stepPressed(actions: Action[], fp: Vec2, t: number): void {
     const cfg = this.cfg;
-    this.openCount = ratio > cfg.pinchOpenRatio ? this.openCount + 1 : 0;
+    this.openCount = this.press > this.pressOpen ? this.openCount + 1 : 0;
 
     if (this.openCount >= cfg.releaseConfirmFrames) {
       if (this.buttonDown) actions.push({ type: "leftUp" });
@@ -749,6 +792,8 @@ export class GestureEngine {
     const w = Math.min(Math.max(this.cfg.tipWeight, 0), 1);
     const near =
       ratio < this.cfg.pinchApproachRatio ||
+      // gatillo cargado que empieza a bajar (con el pulgar apoyado en reposo el índice sigue libre)
+      (this.pistol && this.armed && this.press < this.cfg.triggerApproachRatio) ||
       this.buttonDown ||
       f.middlePinchRatio < this.cfg.pinchApproachRatio ||
       f.curl.index > 0.55;
@@ -785,6 +830,9 @@ export class GestureEngine {
     this.ratioHist = [];
     this.middleHist = [];
     this.ringHist = [];
+    this.triggerHist = [];
+    this.press = 1;
+    this.pressOnset = 1;
     this.tap = null;
     this.tapRelease = null;
     this.pendingSnap = null;
@@ -827,8 +875,8 @@ export class GestureEngine {
     this.cursor = target;
   }
 
-  private record(t: number, p: Vec2, ratio: number): void {
-    this.history.push({ t, x: p.x, y: p.y, ratio });
+  private record(t: number, p: Vec2): void {
+    this.history.push({ t, x: p.x, y: p.y, press: this.pressOnset });
     const cutoff = t - HISTORY_MS;
     while (this.history.length && this.history[0].t < cutoff) this.history.shift();
   }
@@ -844,18 +892,27 @@ export class GestureEngine {
   }
 
   /**
-   * Posición del cursor justo antes de que pulgar e índice empezaran a acercarse.
-   * Si los dedos ya estaban cerca (pulgar apoyado), usa la de hace `pressLookbackMs`.
+   * Posición del cursor justo antes de que los dedos empezaran a cerrarse (pulgar e índice en la
+   * pinza, pulgar bajando en el gatillo). Si ya estaban cerca, usa la de hace `pressLookbackMs`.
    */
   private stablePressPosition(t: number): Vec2 | null {
     const h = this.history;
     if (!h.length) return null;
-    const minT = t - this.cfg.pressMaxLookbackMs;
+    // A 13–15 fps, entre el primer cuadro del gesto y la pulsación hay ~5 (inicio, demora de la
+    // mediana, dos de confirmación y el actual, que aún no está en el historial): 220 ms no
+    // alcanzan para volver al cuadro anterior al gesto. Al menos 6 cuadros, sin pasar del historial.
+    const minT = t - Math.min(Math.max(this.cfg.pressMaxLookbackMs, 6 * this.frameMs), HISTORY_MS);
+    const approach = this.pistol ? this.cfg.triggerApproachRatio : this.cfg.pinchApproachRatio;
     for (let i = h.length - 1; i >= 0; i--) {
       if (h[i].t < minT) break;
-      if (h[i].ratio >= this.cfg.pinchApproachRatio) return { x: h[i].x, y: h[i].y };
+      if (h[i].press >= approach) return { x: h[i].x, y: h[i].y };
     }
-    return this.positionAt(t - this.cfg.pressLookbackMs);
+    return this.positionAt(t - this.pressLookback());
+  }
+
+  /** Retroceso fijo (dedos ya cerca, toques con medio y anular): al menos dos cuadros. */
+  private pressLookback(): number {
+    return Math.max(this.cfg.pressLookbackMs, 2 * this.frameMs);
   }
 
   private screenDist(a: Vec2, b: Vec2): number {

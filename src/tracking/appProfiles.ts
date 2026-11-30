@@ -1,7 +1,7 @@
 // Perfiles por aplicación: ajustes que cambian solos según la app al frente (por ejemplo, scroll
 // más rápido en el navegador, sin inercia en Excel, o gestos en pausa en un juego).
 
-import type { ClickMode } from "../engine/types";
+import { CLICK_MODES, type ClickMode } from "../engine/types";
 import type { Settings } from "./settings";
 
 export interface AppProfile {
@@ -117,7 +117,7 @@ export function sanitizeProfiles(raw: unknown): AppProfile[] {
     if (typeof p.scrollSpeed === "number" && p.scrollSpeed >= 1 && p.scrollSpeed <= 40) clean.scrollSpeed = p.scrollSpeed;
     if (typeof p.scrollInertia === "boolean") clean.scrollInertia = p.scrollInertia;
     if (typeof p.smoothing === "number" && p.smoothing >= 0 && p.smoothing <= 1) clean.smoothing = p.smoothing;
-    if (p.clickMode === "pinch" || p.clickMode === "snap" || p.clickMode === "both") clean.clickMode = p.clickMode;
+    if (p.clickMode !== undefined && CLICK_MODES.includes(p.clickMode)) clean.clickMode = p.clickMode;
     out.push(clean);
   }
   return out;

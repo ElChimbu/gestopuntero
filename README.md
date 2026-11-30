@@ -5,8 +5,8 @@ Controlá el cursor real de Windows 10/11 con gestos de una mano frente a la web
 | Gesto | Cómo |
 |---|---|
 | Apuntar | Mové la mano con el índice extendido |
-| Clic | Chasquido de dedos (pulgar contra medio), o pinza pulgar-índice breve. Configurable: solo chasquido, solo pinza o ambos |
-| Arrastrar | Mantené la pinza pulgar-índice, mové la mano y abrila para soltar |
+| Clic | Chasquido de dedos (pulgar contra medio), o pinza pulgar-índice breve. Configurable: solo chasquido, solo pinza, ambos, o **gatillo de pistola** (índice apuntando y pulgar levantado; bajá el pulgar contra el costado del índice y levantalo) |
+| Arrastrar | Mantené la pinza pulgar-índice (o el gatillo abajo), mové la mano y abrila (o levantá el pulgar) para soltar |
 | Clic central | Tocá pulgar y medio y separalos sin chasquear (abre enlaces en pestaña nueva) |
 | Clic derecho | Juntá pulgar y anular. Con *Deslizar* apagado, también cuenta en la «V» (pulgar sobre el anular) |
 | Scroll | Cerrá el puño y arrastrá la página (arriba/abajo y a los costados); abrí la mano para soltar |
@@ -33,6 +33,9 @@ El alcance calibrado de la mano se mapea a **todas las pantallas** según su dis
 ## Otras funciones
 
 - **Perspectiva**: los dedos se clasifican por ángulos 3D de sus articulaciones y la pinza se mide con una escala de palma que combina ancho y largo, así una mano inclinada o de costado se reconoce igual. Un frame aislado raro no cambia el estado (mediana de 3 frames).
+- **Clic sin corrimiento**: el clic se hace donde estaba el cursor justo antes de que los dedos empezaran a moverse, no donde quedó después. Se busca ese momento en el primer cuadro del gesto (sin esperar a la mediana) y la ventana se mide también en cuadros, así que a 13–15 fps vuelve hasta ~6 cuadros atrás en lugar de quedarse corta.
+- **Gatillo de pistola** (en *Clic izquierdo con*): pensado para íconos chicos, porque bajar el pulgar casi no mueve la mano. El pulgar tiene que estar levantado para «cargar»: con el pulgar apoyado en reposo no dispara. En este modo la pinza no hace clic; el clic derecho (anular) y el central (medio) siguen andando.
+- **Probar precisión** (en *Gestos*): cinco clics con la mano quieta y te dice, en píxeles reales del escritorio, cuánto se corre el clic, cuánto tiembla el cursor quieto y desde qué tamaño de ícono acertás 4 de cada 5 veces. Si el temblor pesa más que el gesto, sugiere suavizado o luz; si no, probar otro tipo de clic y volver a medir. Como toda la práctica, no mueve el mouse real.
 - **Prioridad al mouse físico**: si movés el mouse o el touchpad reales (más de 6 px netos; un temblor del sensor o de la mesa no cuenta) o tocás un botón o la rueda, los gestos (incluidos zoom y deslizar) ceden el control 1,2 s y se suelta cualquier arrastre en curso.
 - **Calibración y formato de imagen**: la calibración guarda la proporción de la cámara (4:3, 16:9…) y la app la vuelve a pedir al abrirla. Si otra app dejó la cámara en otro formato, se usa el área por defecto y se avisa que hay que recalibrar.
 - **Avisos de calidad** en la vista previa y en el indicador (una vez cada 2 min): poca luz, cámara lenta, reconocimiento lento, mano lejos, mano en el borde, seguimiento que se corta.
@@ -144,6 +147,7 @@ La app mide sola el ritmo de seguimiento mientras la ventana está oculta. Activ
 
 - **Aplauso y micrófono**: a 30 fps la cámara ve el choque de las manos borroso y MediaPipe suele perderlas, así que el aplauso se escucha además con el micrófono (opcional, activado por defecto). El micrófono se abre solo con el control activo, no graba ni envía audio: mide la energía en bloques de 3 ms y busca un golpe corto, agudo y sin tono. Para contar, la cámara tiene que haber visto dos manos en el último segundo y medio, así que la música de los parlantes no pausa sola. Un redoble de caja en la música con las manos levantadas podría colarse.
 - **Zoom y deslizar**: el zoom usa puños y no pinzas porque una pinza de la mano que controla ya presiona el botón; mientras los dos puños están cerrados el puntero espera y el puño no hace scroll. *Deslizar* viene apagado; con él activo, en la «V» el pulgar puede sujetar el anular sin que eso sea clic derecho, y si hacés el clic derecho con el medio extendido y el meñique cerrado, se toma como «V». Con *Deslizar* apagado, esa «V» sí cuenta como clic derecho. El zoom exige cerrar los dos puños casi a la vez (≤0,3 s) y no arranca durante un scroll. Atrás/adelante usa las teclas de navegador, que entienden los navegadores y el Explorador.
+- **Gatillo**: los umbrales (dispara por debajo de 0,40 palmas del costado del índice, se carga por encima de 0,62) salen de manos sintéticas; todavía no se ajustaron con una mano real frente a la webcam. Si con el pulgar levantado no se carga, o se dispara solo, contalo con el valor que muestra la prueba de precisión.
 - **Chasquido**: se reconoce por la postura (pulgar contra la punta del medio) seguida de un cierre brusco del medio hacia la palma. Si tu cámara pierde la mano en el chasquido, el motor espera ~250 ms a recuperarla; si no vuelve, no hay clic.
 - **Aplauso (multimedia)**: pausa las apps que se registran en los controles multimedia de Windows (Spotify, navegadores, Reproductor multimedia, VLC reciente…). Solo lo que siga sonando ~0,3 s después de pausar (juegos, reproductores viejos, llamadas, otra pestaña) se **silencia** desde el Mezclador de volumen, en todas las salidas de audio; el siguiente aplauso reanuda lo pausado y le devuelve el sonido a lo silenciado, aunque haya pasado mucho tiempo. No se tocan los sonidos de Windows ni las sesiones que ya silenciaste vos (se identifica cada sesión, así que una silenciada a mano sigue silenciada). Si la app se cierra con algo silenciado, le devuelve el sonido al salir; si se cierra de golpe, lo devuelve al volver a abrirla. Si una app silenciada por GestoPuntero se cierra y se vuelve a abrir, el siguiente aplauso igual le devuelve el sonido; si al aplaudir sigue cerrada, GestoPuntero la olvida: si Windows recuerda el silencio de esa app, quitalo en el Mezclador de volumen. Se puede apagar en *Dos manos*. Un juego silenciado sigue corriendo: silenciar no lo pone en pausa.
 - **Marco**: si el navegador tiene un cursor de texto activo (buscador, barra de direcciones), no envía nada y avisa. Los navegadores no siempre exponen ese cursor, así que es una protección parcial. En navegadores envía «F», que es el atajo de pantalla completa de YouTube, Netflix, Twitch, Vimeo y la mayoría de los reproductores web; en otras páginas no hace nada. VLC/mpv usan «F», MPC y el Reproductor de Windows Media Alt+Enter, PotPlayer Enter y el resto F11.
@@ -158,7 +162,7 @@ La app mide sola el ritmo de seguimiento mientras la ventana está oculta. Activ
 Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende de Windows se prueba en tu PC.
 
 **Verificado acá:**
-- 161 pruebas de TypeScript (motor de gestos, dos manos, zoom, deslizar, permanencia, cámara movida, correcciones de la revisión, recuperación, perfiles de cámara y de app, calidad, práctica, calibración, reposo) y 19 del ejecutor Rust.
+- 174 pruebas de TypeScript (motor de gestos, gatillo de pistola, clic sin corrimiento a 14 fps, dos manos, zoom, deslizar, permanencia, cámara movida, correcciones de la revisión, recuperación, perfiles de cámara y de app, calidad, práctica y prueba de precisión, calibración, reposo) y 19 del ejecutor Rust.
 - Clippy sin advertencias en la app y el ejecutor, compilando para Windows x64; el instalador NSIS se genera por compilación cruzada.
 - En Chrome (mismo motor que WebView2) con cámara simulada: control con video real de una mano; marco con una foto real (pantalla completa); aplauso con sonido sintético (pausa); calibración; práctica guiada sin enviar nada a Windows; reinicio del worker y de la cámara sin perder el control; avisos de calidad. Rendimiento en CPU de 2 núcleos sin placa de video: 13–15 fps, inferencia de 70–80 ms.
 
@@ -182,3 +186,6 @@ Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende 
 17. Usá el mouse físico mientras la otra mano hace zoom o deslizar: no pasa nada hasta 1,2 s después.
 18. Zoom: cerrar los dos puños a la vez funciona; un puño quieto de la otra mano durante un scroll no hace zoom.
 19. Aplaudí con un juego sonando (se silencia), cerrá el juego, volvé a abrirlo y aplaudí de nuevo: recupera el sonido.
+20. **Probar precisión** con cada tipo de clic (pinza, chasquido, gatillo): anotá el «íconos de N px» de cada uno. Es lo que dice cuál conviene y si el problema es el temblor o el gesto.
+21. Gatillo de pistola: con el pulgar levantado tiene que cargarse (la práctica lo marca), bajarlo hace clic sin correr el cursor, y con el pulgar apoyado en reposo no dispara solo. Probalo también con la mano un poco girada.
+22. Clic sobre la X de una pestaña con la pinza, comparando con la versión anterior: el clic tendría que caer donde apuntabas aunque la PC vaya a 13–15 fps.

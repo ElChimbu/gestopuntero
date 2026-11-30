@@ -1,4 +1,4 @@
-import type { Action, ClickMode, EngineState } from "../engine/types";
+import type { Action, ClickMode, EngineState, Vec2 } from "../engine/types";
 
 /**
  * Práctica guiada: pide cada gesto, muestra si salió y ajusta la sensibilidad de la pinza a la
@@ -10,6 +10,7 @@ export type StepId =
   | "open"
   | "pinchHold"
   | "pinchClick"
+  | "pistol"
   | "snap"
   | "middle"
   | "right"
@@ -17,7 +18,8 @@ export type StepId =
   | "swipe"
   | "clap"
   | "frame"
-  | "zoom";
+  | "zoom"
+  | "precision";
 
 export interface PracticeStep {
   id: StepId;
@@ -38,6 +40,10 @@ export interface PracticeOptions {
   frame: boolean;
   swipe?: boolean;
   zoom?: boolean;
+  /** practicar solo estos pasos (por ejemplo, solo la prueba de precisión) */
+  only?: StepId[];
+  /** tamaño en píxeles del escritorio virtual (para medir la precisión en píxeles reales) */
+  desktopPx?: { w: number; h: number };
 }
 
 export interface PracticeFrame {
@@ -47,6 +53,20 @@ export interface PracticeFrame {
   pinch: number | null;
   state: EngineState;
   actions: Action[];
+  /** cursor del motor en el escritorio virtual (0..1); en la práctica no llega a Windows */
+  cursor?: Vec2 | null;
+}
+
+/** Resultado de la prueba de precisión, en píxeles del escritorio. */
+export interface PrecisionResult {
+  clicks: number;
+  /** distancia típica (mediana) entre el clic y el punto donde el cursor estaba quieto */
+  medianPx: number;
+  worstPx: number;
+  /** temblor del cursor quieto (p90 de la distancia a su centro) */
+  jitterPx: number;
+  /** lado del ícono más chico en el que el clic cae adentro 4 de cada 5 veces */
+  targetPx: number;
 }
 
 export interface PracticeMeasure {
@@ -54,11 +74,26 @@ export interface PracticeMeasure {
   closedP90?: number;
   /** sensibilidad de pinza sugerida (umbral de cierre) */
   suggestedClose?: number;
+  precision?: PrecisionResult;
 }
 
 const SAMPLES_OPEN = 40;
 const SAMPLES_CLOSED = 35;
 const HINT_AFTER_MS = 15_000;
+/**
+ * Precisión: «dónde apuntabas» = mediana del cursor entre 1 s y 0,4 s antes del clic. A 14 fps el
+ * gesto entero (del primer movimiento de los dedos a la pulsación) dura ~0,35 s.
+ */
+const AIM_FROM_MS = 1000;
+const AIM_TO_MS = 400;
+const AIM_MIN_SAMPLES = 4;
+const CURSOR_KEEP_MS = 1200;
+
+function median(values: number[]): number {
+  const s = [...values].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
 
 function quantile(values: number[], q: number): number {
   const s = [...values].sort((a, b) => a - b);
@@ -74,8 +109,15 @@ export class PracticeSession {
   private prevState: EngineState = "paused";
   private stepStart: number | null = null;
   private scrolledInFist = false;
+  private readonly desktopPx: { w: number; h: number };
+  private cursors: { t: number; x: number; y: number }[] = [];
+  private precisionErrors: number[] = [];
+  private precisionJitters: number[] = [];
 
   constructor(o: PracticeOptions) {
+    this.desktopPx = o.desktopPx && o.desktopPx.w > 0 && o.desktopPx.h > 0 ? o.desktopPx : { w: 1920, h: 1080 };
+    const pinchMode = o.clickMode === "pinch" || o.clickMode === "both";
+    const snapMode = o.clickMode === "snap" || o.clickMode === "both";
     const all: (Omit<PracticeStep, "count" | "status"> & { when: boolean })[] = [
       {
         id: "open",
@@ -87,7 +129,7 @@ export class PracticeSession {
       },
       {
         id: "pinchHold",
-        when: true,
+        when: o.clickMode !== "pistol",
         title: "Pinza sostenida",
         instruction: "Juntá la punta del pulgar con la del índice y mantenelas juntas un par de segundos.",
         hint: "Tocá punta con punta, de frente a la cámara: si el índice tapa al pulgar, la cámara no los ve juntos.",
@@ -95,15 +137,24 @@ export class PracticeSession {
       },
       {
         id: "pinchClick",
-        when: o.clickMode !== "snap",
+        when: pinchMode,
         title: "Clic con pinza",
         instruction: "Hacé dos clics: juntá pulgar e índice y separalos enseguida, dos veces.",
         hint: "Abrí bien los dedos entre un clic y otro.",
         needed: 2,
       },
       {
+        id: "pistol",
+        when: o.clickMode === "pistol",
+        title: "Gatillo",
+        instruction:
+          "Apuntá con el índice y el pulgar levantado, como una pistola. Bajá el pulgar contra el costado del índice y volvé a levantarlo, dos veces.",
+        hint: "Mové solo el pulgar, con el índice quieto. Si el pulgar ya estaba apoyado, levantalo primero: así se carga.",
+        needed: 2,
+      },
+      {
         id: "snap",
-        when: o.clickMode !== "pinch",
+        when: snapMode,
         title: "Chasquido",
         instruction: "Chasqueá los dedos dos veces (pulgar contra el medio).",
         hint: "Apoyá primero el pulgar en la punta del medio un instante y después chasqueá; de frente a la cámara funciona mejor.",
@@ -165,9 +216,20 @@ export class PracticeSession {
         hint: "Primero los dos puños quietos un instante, después separalos despacio.",
         needed: 1,
       },
+      {
+        id: "precision",
+        // solo cuando se pide (botón «Probar precisión»): son varios clics
+        when: false,
+        title: "Precisión del clic",
+        instruction:
+          "Dejá la mano quieta un segundo, como si apuntaras a un ícono chico, y hacé clic con tu gesto de siempre. Cinco veces, en lugares distintos.",
+        hint: "Quedate quieto antes de cada clic: se mide cuánto corre el gesto al cursor.",
+        needed: 5,
+      },
     ];
+    const only = o.only;
     this.steps = all
-      .filter((s) => s.when)
+      .filter((s) => (only ? only.includes(s.id) : s.when))
       .map(({ when: _w, ...s }) => ({ ...s, count: 0, status: "pending" as const }));
     this.steps[0].status = "active";
   }
@@ -235,7 +297,11 @@ export class PracticeSession {
         break;
       }
       case "pinchClick":
+      case "pistol":
         if (f.state === "pinching" && this.prevState !== "pinching" && this.prevState !== "dragging") this.hit(s);
+        break;
+      case "precision":
+        this.precisionFrame(s, f);
         break;
       case "snap":
         // el chasquido emite pulsación y liberación juntas, sin pasar por la pinza
@@ -266,6 +332,59 @@ export class PracticeSession {
     }
     this.prevState = f.state;
     return out;
+  }
+
+  /**
+   * Un clic de la prueba: lo compara con dónde estaba quieto el cursor antes del gesto. Un clic
+   * sin cursor quieto antes (mano recién aparecida) no cuenta.
+   */
+  private precisionFrame(s: PracticeStep, f: PracticeFrame) {
+    const press = f.actions.find((a) => a.type === "leftDown");
+    if (press && press.type === "leftDown") {
+      const from = f.t - AIM_FROM_MS;
+      const to = f.t - AIM_TO_MS;
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const c of this.cursors) {
+        if (c.t >= from && c.t <= to) {
+          xs.push(c.x);
+          ys.push(c.y);
+        }
+      }
+      if (xs.length >= AIM_MIN_SAMPLES) {
+        const { w, h } = this.desktopPx;
+        const ax = median(xs);
+        const ay = median(ys);
+        this.precisionErrors.push(Math.hypot((press.x - ax) * w, (press.y - ay) * h));
+        // temblor: dispersión alrededor del promedio (la mediana puede caer en un extremo)
+        const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+        const my = ys.reduce((a, b) => a + b, 0) / ys.length;
+        this.precisionJitters.push(quantile(xs.map((x, i) => Math.hypot((x - mx) * w, (ys[i] - my) * h)), 0.9));
+        this.measure.precision = this.precisionResult();
+        this.hit(s);
+      }
+      // tras un clic, el cursor de antes ya no es «apuntar»: se empieza de nuevo
+      this.cursors = [];
+      return;
+    }
+    if (f.handVisible && f.cursor && f.state === "pointing") {
+      this.cursors.push({ t: f.t, x: f.cursor.x, y: f.cursor.y });
+    }
+    while (this.cursors.length && this.cursors[0].t < f.t - CURSOR_KEEP_MS) this.cursors.shift();
+  }
+
+  private precisionResult(): PrecisionResult {
+    const e = this.precisionErrors;
+    const r = (v: number) => Math.round(v * 10) / 10;
+    // un ícono de lado L centrado donde apuntabas recibe el clic si el error es menor que L/2
+    const target = Math.max(4, Math.ceil((2 * quantile(e, 0.8)) / 2) * 2);
+    return {
+      clicks: e.length,
+      medianPx: r(median(e)),
+      worstPx: r(Math.max(...e)),
+      jitterPx: r(median(this.precisionJitters)),
+      targetPx: target,
+    };
   }
 
   private hit(s: PracticeStep) {

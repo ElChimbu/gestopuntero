@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { MonitorInfo } from "../native/bridge";
 import { pipeline, type PipelineState } from "../tracking/pipeline";
 import type { Settings } from "../tracking/settings";
+import type { PrecisionResult } from "../tracking/practice";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
 import { appName, type AppProfile } from "../tracking/appProfiles";
 import { Preview } from "./Preview";
@@ -39,6 +40,28 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
   return { label: "Control activo", tone: "active", detail };
 }
 
+/** Resultado de la prueba de precisión, con una lectura de qué es lo que falla. */
+function PrecisionResultView({ r, clickMode }: { r: PrecisionResult; clickMode: Settings["clickMode"] }) {
+  // Si el cursor ya tiembla tanto como se corre el clic, el problema es el temblor, no el gesto.
+  const shaky = r.jitterPx >= r.medianPx * 0.8;
+  return (
+    <div className="precision">
+      <p>
+        Con <strong>{CLICK_LABEL[clickMode]}</strong>, el clic cae adentro de íconos de{" "}
+        <strong>{r.targetPx} px</strong> o más (4 de cada 5 veces).
+      </p>
+      <p className="muted small">
+        Se corre {r.medianPx} px típico, {r.worstPx} px el peor de {r.clicks} clics; el cursor quieto tiembla {r.jitterPx} px.
+      </p>
+      <p className="muted small">
+        {shaky
+          ? "El temblor pesa más que el gesto: subí el suavizado, acercate a la cámara o mejorá la luz."
+          : "El gesto corre más al cursor que el temblor: probá otro tipo de clic (en Ajustes) y volvé a medir."}
+      </p>
+    </div>
+  );
+}
+
 /** Práctica guiada: un paso a la vez, con lo que ve el motor en vivo. */
 function PracticePanel({ s }: { s: PipelineState }) {
   const p = s.practice!;
@@ -60,6 +83,7 @@ function PracticePanel({ s }: { s: PipelineState }) {
               Sensibilidad de la pinza ajustada a tu mano: {p.measure.suggestedClose.toFixed(2)}.
             </p>
           )}
+          {p.measure.precision && <PrecisionResultView r={p.measure.precision} clickMode={s.settings.clickMode} />}
           {p.steps.some((x) => x.status === "skipped") && (
             <p className="muted">Los gestos salteados podés practicarlos de nuevo cuando quieras.</p>
           )}
@@ -77,6 +101,11 @@ function PracticePanel({ s }: { s: PipelineState }) {
           {cur.needed > 1 && (
             <span className="muted small">
               {cur.count} de {cur.needed}
+            </span>
+          )}
+          {cur.id === "precision" && p.measure.precision && (
+            <span className="muted small">
+              Hasta ahora: el clic se corre {p.measure.precision.medianPx} px (peor {p.measure.precision.worstPx} px)
             </span>
           )}
           {p.hint && <p className="warn small">{cur.hint}</p>}
@@ -130,7 +159,12 @@ function OverrideSelect<T extends string | number | boolean>(props: {
   );
 }
 
-const CLICK_LABEL: Record<Settings["clickMode"], string> = { both: "chasquido o pinza", snap: "solo chasquido", pinch: "solo pinza" };
+const CLICK_LABEL: Record<Settings["clickMode"], string> = {
+  both: "chasquido o pinza",
+  snap: "solo chasquido",
+  pinch: "solo pinza",
+  pistol: "gatillo (pistola)",
+};
 
 function AppProfilesCard({ s }: { s: PipelineState }) {
   const st = s.settings;
@@ -197,7 +231,7 @@ function AppProfilesCard({ s }: { s: PipelineState }) {
                 label="Clic izquierdo"
                 value={p.clickMode}
                 general={CLICK_LABEL[st.clickMode]}
-                options={(["both", "snap", "pinch"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
+                options={(["both", "snap", "pinch", "pistol"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
                 onChange={(v) => upd(p, { clickMode: v })}
               />
             </div>
@@ -397,13 +431,23 @@ export function App() {
           <section className="card gestures-card">
             <div className="card-head">
               <h2>Gestos</h2>
-              <button
-                className="btn btn-sm"
-                onClick={() => void pipeline.startPractice()}
-                disabled={s.camera !== "running" || s.model !== "ready"}
-              >
-                Practicar gestos
-              </button>
+              <div className="row">
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void pipeline.startPractice()}
+                  disabled={s.camera !== "running" || s.model !== "ready"}
+                >
+                  Practicar gestos
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => void pipeline.startPractice(["precision"])}
+                  disabled={s.camera !== "running" || s.model !== "ready"}
+                  title="Mide cuánto se corre el cursor al hacer clic con tu gesto"
+                >
+                  Probar precisión
+                </button>
+              </div>
             </div>
             <dl className="gestures">
               <dt>Apuntar</dt>
@@ -414,12 +458,16 @@ export function App() {
                   ? "Juntá pulgar e índice y separalos enseguida."
                   : st.clickMode === "snap"
                     ? "Chasquido de dedos (pulgar contra medio)."
-                    : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
+                    : st.clickMode === "pistol"
+                      ? "Como una pistola: índice apuntando y pulgar levantado; bajá el pulgar contra el costado del índice y levantalo."
+                      : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
                 Dos seguidos = doble clic.
               </dd>
               <dt>Arrastrar</dt>
               <dd>
-                Mantené la pinza pulgar-índice y mové la mano; abrila para soltar.
+                {st.clickMode === "pistol"
+                  ? "Mantené el pulgar abajo y mové la mano; levantalo para soltar."
+                  : "Mantené la pinza pulgar-índice y mové la mano; abrila para soltar."}
               </dd>
               {st.middleClick && (
                 <>
@@ -602,6 +650,7 @@ export function App() {
                 <option value="both">Chasquido o pinza</option>
                 <option value="snap">Solo chasquido (la pinza solo arrastra)</option>
                 <option value="pinch">Solo pinza</option>
+                <option value="pistol">Gatillo de pistola (bajar el pulgar contra el índice)</option>
               </select>
             </label>
             <Toggle k="dwellClick" s={s}>

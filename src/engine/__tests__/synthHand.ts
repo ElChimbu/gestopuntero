@@ -15,6 +15,11 @@ export interface SynthOptions {
   middlePinch?: number;
   /** relación pulgar-anular / palma */
   ringPinch?: number;
+  /**
+   * gatillo de pistola: distancia de la punta del pulgar al costado del índice (entre el nudillo
+   * y la primera articulación), en tamaños de palma. Con `pose: "L"` es la pistola.
+   */
+  trigger?: number;
   pose?: "point" | "open" | "fist" | "L";
   /** flexión manual de cada dedo (0..1), pisa la de la pose */
   curls?: Partial<Record<"index" | "middle" | "ring" | "pinky", number>>;
@@ -82,7 +87,14 @@ export function synthHand(o: SynthOptions): HandFrame {
   const palmScale = 0.5 * (dist(w[5], w[17]) + 0.72 * dist(w[0], w[9]));
 
   // Pulgar
-  if (o.middlePinch !== undefined) {
+  if (o.trigger !== undefined) {
+    // perpendicular al índice, en el plano de la palma, del lado del pulgar
+    const ix = w[6].x - w[5].x;
+    const iy = w[6].y - w[5].y;
+    const il = Math.hypot(ix, iy) || 1;
+    const mid = P((w[5].x + w[6].x) / 2, (w[5].y + w[6].y) / 2, (w[5].z + w[6].z) / 2);
+    w[4] = add(mid, P(iy / il, -ix / il, 0), o.trigger * palmScale);
+  } else if (o.middlePinch !== undefined) {
     const d = o.middlePinch * palmScale;
     w[4] = add(w[12], P(0.6, -0.8, 0), d);
   } else if (o.ringPinch !== undefined) {

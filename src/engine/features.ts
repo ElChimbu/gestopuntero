@@ -20,6 +20,11 @@ export interface HandFeatures {
   middlePinchRatio: number;
   /** distancia pulgar-anular dividida por el tamaño de la palma */
   ringPinchRatio: number;
+  /**
+   * gatillo de pistola: distancia de la punta del pulgar al costado del índice (segmento
+   * nudillo → primera articulación) / palma. Alta con el pulgar levantado, baja al bajarlo.
+   */
+  triggerRatio: number;
   /** flexión de cada dedo: 0 = estirado, 1 = cerrado del todo (ángulos 3D de las articulaciones) */
   curl: { index: number; middle: number; ring: number; pinky: number };
   /** distancia punta → nudillo del índice / tamaño de palma (baja en un puño) */
@@ -58,6 +63,15 @@ function sub(a: Vec3, b: Vec3): Vec3 {
 
 function len(v: Vec3): number {
   return Math.hypot(v.x, v.y, v.z);
+}
+
+/** Distancia del punto p al segmento a–b. */
+function segmentDist(p: Vec3, a: Vec3, b: Vec3): number {
+  const ab = sub(b, a);
+  const ap = sub(p, a);
+  const l2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+  const k = l2 > 1e-12 ? Math.min(Math.max((ap.x * ab.x + ap.y * ab.y + ap.z * ab.z) / l2, 0), 1) : 0;
+  return Math.hypot(ap.x - ab.x * k, ap.y - ab.y * k, ap.z - ab.z * k);
 }
 
 /** Ángulo de flexión en la articulación b (0 = recta). */
@@ -176,6 +190,7 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     pinchRatio: d3(LM.THUMB_TIP, LM.INDEX_TIP) / palmScale,
     middlePinchRatio: d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale,
     ringPinchRatio: d3(LM.THUMB_TIP, LM.RING_TIP) / palmScale,
+    triggerRatio: segmentDist(P[LM.THUMB_TIP], P[LM.INDEX_MCP], P[LM.INDEX_PIP]) / palmScale,
     curl,
     indexReach,
     pinchReach,

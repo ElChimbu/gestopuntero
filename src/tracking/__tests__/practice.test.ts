@@ -95,3 +95,59 @@ describe("práctica guiada", () => {
     expect(p.current?.id).toBe("pinchHold");
   });
 });
+
+describe("gatillo y prueba de precisión", () => {
+  it("en modo pistola se practica el gatillo y no la pinza ni el chasquido", () => {
+    const ids = new PracticeSession({ ...ALL, clickMode: "pistol" }).steps.map((s) => s.id);
+    expect(ids).toContain("pistol");
+    expect(ids).not.toContain("pinchHold");
+    expect(ids).not.toContain("pinchClick");
+    expect(ids).not.toContain("snap");
+    // la prueba de precisión no está en el recorrido normal
+    expect(new PracticeSession(ALL).steps.some((s) => s.id === "precision")).toBe(false);
+  });
+
+  /** Cursor quieto en `aim` con un temblor chico, clic en `click`; repetido `n` veces. */
+  function clicks(p: PracticeSession, n: number, aim: { x: number; y: number }, click: { x: number; y: number }) {
+    let t = 0;
+    for (let k = 0; k < n; k++) {
+      for (let i = 0; i < 20; i++) {
+        t += 70;
+        const j = (i % 2 ? 1 : -1) * 0.001; // ±0,001 del alto ≈ ±1 px en 1080
+        p.frame({ t, handVisible: true, pinch: 1.2, state: "pointing", actions: [], cursor: { x: aim.x, y: aim.y + j } });
+      }
+      t += 70;
+      p.frame({
+        t,
+        handVisible: true,
+        pinch: 0.15,
+        state: "pinching",
+        actions: [{ type: "leftDown", x: click.x, y: click.y }],
+        cursor: click,
+      });
+    }
+  }
+
+  it("mide en píxeles cuánto se corre el clic del punto donde estaba quieto el cursor", () => {
+    const p = new PracticeSession({ ...ALL, only: ["precision"], desktopPx: { w: 1920, h: 1080 } });
+    expect(p.steps.map((s) => s.id)).toEqual(["precision"]);
+    // clic 6 px a la derecha (6 / 1920 del ancho)
+    clicks(p, 5, { x: 0.5, y: 0.5 }, { x: 0.5 + 6 / 1920, y: 0.5 });
+    expect(p.finished).toBe(true);
+    const r = p.measure.precision!;
+    expect(r.clicks).toBe(5);
+    expect(r.medianPx).toBeCloseTo(6, 0);
+    expect(r.worstPx).toBeCloseTo(6, 0);
+    expect(r.jitterPx).toBeLessThan(2);
+    // error ~6 px (más el ±1 px del temblor) ⇒ hace falta un ícono de 12–14 px para caer adentro
+    expect(r.targetPx).toBeGreaterThanOrEqual(12);
+    expect(r.targetPx).toBeLessThanOrEqual(14);
+  });
+
+  it("un clic sin cursor quieto antes (mano recién aparecida) no cuenta", () => {
+    const p = new PracticeSession({ ...ALL, only: ["precision"] });
+    p.frame({ t: 100, handVisible: true, pinch: 0.15, state: "pinching", actions: [{ type: "leftDown", x: 0.5, y: 0.5 }], cursor: { x: 0.5, y: 0.5 } });
+    expect(p.steps[0].count).toBe(0);
+    expect(p.measure.precision).toBeUndefined();
+  });
+});

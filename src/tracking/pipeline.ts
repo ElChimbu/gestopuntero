@@ -28,7 +28,7 @@ import { CornerCalibrator, type CalibrationPhase } from "./calibration";
 import { DriftMonitor } from "./drift";
 import { Camera, CAMERA_LOST, listCameras, type CameraError, type CameraInfo, type CaptureMode } from "./camera";
 import { RecoveryPolicy, type RecoveryAction } from "./recovery";
-import { PracticeSession, type PracticeMeasure, type PracticeStep } from "./practice";
+import { PracticeSession, type PracticeMeasure, type PracticeStep, type StepId } from "./practice";
 import {
   loadProfiles,
   makeProfile,
@@ -829,7 +829,7 @@ class Pipeline {
     // Práctica guiada
     const ps = this.practiceSession;
     if (ps) {
-      const out = ps.frame({ t, handVisible: r.handVisible, pinch: m?.pinch ?? null, state: r.state, actions });
+      const out = ps.frame({ t, handVisible: r.handVisible, pinch: m?.pinch ?? null, state: r.state, actions, cursor: r.cursor });
       if (out.suggestedClose !== undefined) {
         this.setSetting("pinchClose", out.suggestedClose);
         void native.logDiagnostic(`práctica: sensibilidad de pinza ajustada a ${out.suggestedClose.toFixed(2)}`);
@@ -862,11 +862,21 @@ class Pipeline {
 
   // ─────────────────────────── práctica ───────────────────────────
 
-  async startPractice() {
+  /** Práctica guiada; con `only` practica solo esos pasos (por ejemplo, la prueba de precisión). */
+  async startPractice(only?: StepId[]) {
     if (this.store.get().enabled) await this.setEnabled(false);
     if (this.calib.active) this.cancelCalibration();
     const st = this.settings;
+    const mons = this.store.get().monitors;
+    const desktopPx = mons.length
+      ? {
+          w: Math.max(...mons.map((m) => m.x + m.w)) - Math.min(...mons.map((m) => m.x)),
+          h: Math.max(...mons.map((m) => m.y + m.h)) - Math.min(...mons.map((m) => m.y)),
+        }
+      : undefined;
     this.practiceSession = new PracticeSession({
+      only,
+      desktopPx,
       clickMode: st.clickMode,
       middleClick: st.middleClick,
       rightClick: st.rightClick,
