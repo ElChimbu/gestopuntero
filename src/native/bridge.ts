@@ -2,6 +2,7 @@
 // para poder desarrollar la interfaz sin Windows.
 
 import type { Action } from "../engine/types";
+import type { MiniCamFrame } from "../tracking/miniCam";
 
 export interface HotkeyStatus {
   id: string;
@@ -75,6 +76,9 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
+
+/** `emitTo` se resuelve una sola vez (la mini-cámara recibe varios cuadros por segundo). */
+let emitToP: Promise<(typeof import("@tauri-apps/api/event"))["emitTo"]> | null = null;
 
 async function tauriListen<T>(event: string, cb: (payload: T) => void): Promise<Unlisten> {
   const { listen } = await import("@tauri-apps/api/event");
@@ -258,6 +262,30 @@ export const native = {
 
   setHudEnabled(on: boolean): Promise<void> {
     return isTauri ? tauriInvoke("set_hud_enabled", { on }) : Promise.resolve();
+  },
+
+  /** Muestra u oculta la mini-cámara flotante y la excluye (o no) de las capturas de pantalla. */
+  setMiniCam(visible: boolean, excludeCapture: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_minicam", { visible, excludeCapture }) : Promise.resolve();
+  },
+
+  /** Cuadro para la mini-cámara (área calibrada y punto de la mano; nunca imagen). */
+  async miniCamFrame(frame: MiniCamFrame): Promise<void> {
+    if (!isTauri) return;
+    emitToP ??= import("@tauri-apps/api/event").then((m) => m.emitTo);
+    await (await emitToP)("minicam", "minicam", frame);
+  },
+
+  /** La X de la mini-cámara. */
+  onMiniCamClosed(cb: () => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<null>("minicam-closed", () => cb());
+  },
+
+  /** «Mostrar u ocultar la mini-cámara» en el menú de la bandeja. */
+  onMiniCamToggle(cb: () => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<null>("minicam-toggle", () => cb());
   },
 
   setAutostart(on: boolean): Promise<boolean> {

@@ -37,6 +37,10 @@ export interface Settings {
   monitorMode: MonitorMode;
   physicalPriority: boolean;
   hud: boolean;
+  /** mini-cámara flotante: área calibrada y mano, visible aunque la ventana esté minimizada */
+  miniCam: boolean;
+  /** la mini-cámara no aparece en capturas, grabaciones ni pantalla compartida */
+  miniCamHideInCapture: boolean;
   autoEnable: boolean;
   /** ajustes propios por aplicación */
   appProfiles: AppProfile[];
@@ -71,6 +75,8 @@ export const DEFAULT_SETTINGS: Settings = {
   monitorMode: "all",
   physicalPriority: true,
   hud: true,
+  miniCam: false,
+  miniCamHideInCapture: false,
   autoEnable: false,
   appProfiles: [],
 };

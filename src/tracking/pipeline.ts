@@ -9,7 +9,7 @@
 
 import { layoutFromPixels } from "../engine/screens";
 import type { Action, CalibrationRect, EngineState, ScreenLayout, Vec2 } from "../engine/types";
-import { SINGLE_SCREEN } from "../engine/types";
+import { DEFAULT_CALIBRATION, SINGLE_SCREEN } from "../engine/types";
 import { isTauri, native, type HotkeyOption, type HotkeyStatus, type HudMessage, type MonitorInfo } from "../native/bridge";
 import {
   addProfile,
@@ -29,6 +29,7 @@ import { DriftMonitor } from "./drift";
 import { Camera, CAMERA_LOST, listCameras, type CameraError, type CameraInfo, type CaptureMode } from "./camera";
 import { RecoveryPolicy, type RecoveryAction } from "./recovery";
 import { PracticeSession, type PracticeMeasure, type PracticeStep, type StepId } from "./practice";
+import { miniCamFrame, MiniCamThrottle } from "./miniCam";
 import {
   loadProfiles,
   makeProfile,
@@ -164,6 +165,7 @@ class Pipeline {
   /** perfil de app con el que se mandó la configuración al worker */
   private appliedAppProfile: AppProfile | null = null;
   private practiceSession: PracticeSession | null = null;
+  private readonly miniCamTh = new MiniCamThrottle();
   private practiceKey = "";
   private recovery = new RecoveryPolicy(Date.now());
   private healthTimer: number | undefined;
@@ -254,6 +256,7 @@ class Pipeline {
     void native.setPhysicalPriority(this.settings.physicalPriority);
     void native.setMuteOthers(this.settings.clapMute);
     void native.setHudEnabled(this.settings.hud);
+    this.syncMiniCam();
     this.autoEnablePending = this.settings.autoEnable;
 
     await native.onControlState((e) => this.applyEnabled(e.enabled));
@@ -263,6 +266,8 @@ class Pipeline {
     });
     await native.onHud((m) => this.store.set({ lastHud: { ...m, at: Date.now() } }));
     await native.onAppQuitting(() => this.shutdown());
+    await native.onMiniCamClosed(() => this.setSetting("miniCam", false));
+    await native.onMiniCamToggle(() => this.setSetting("miniCam", !this.settings.miniCam));
     await native.onForegroundApp((app) => this.onForeground(app));
     void native.getForegroundApp().then((app) => app && this.onForeground(app)).catch(() => {});
     await native.onWindowVisibility((visible) => {
@@ -440,9 +445,33 @@ class Pipeline {
     if (key === "physicalPriority") void native.setPhysicalPriority(value as boolean);
     else if (key === "clapMute") void native.setMuteOthers(value as boolean);
     else if (key === "hud") void native.setHudEnabled(value as boolean);
+    else if (key === "miniCam" || key === "miniCamHideInCapture") this.syncMiniCam();
     else if (key === "appProfiles") this.applyAppContext();
     else this.pushConfig();
     if (key === "clap" || key === "clapMic") void this.syncAudio();
+  }
+
+  /** Muestra u oculta la mini-cámara según los ajustes; al mostrarla, el próximo cuadro sale sí o sí. */
+  private syncMiniCam() {
+    this.miniCamTh.reset();
+    void native.setMiniCam(this.settings.miniCam, this.settings.miniCamHideInCapture).catch(() => {});
+  }
+
+  /** Cuadro para la mini-cámara: el área que usa el motor de verdad y el punto de la mano. */
+  private feedMiniCam(r: Extract<FromWorker, { type: "result" }>, t: number) {
+    if (!this.settings.miniCam) return;
+    const st = this.store.get();
+    const f = miniCamFrame({
+      active: (st.enabled && !st.appPaused) || this.practiceSession !== null,
+      state: r.state,
+      handVisible: r.handVisible,
+      pointer: r.pointer,
+      // con otra proporción de imagen el motor usa el área por defecto (ver applyProfile)
+      rect: st.calibration && !st.calibrationWarning ? st.calibration.rect : DEFAULT_CALIBRATION,
+      aspect: this.aspect,
+      hands: r.hands,
+    });
+    if (this.miniCamTh.shouldSend(f, t)) void native.miniCamFrame(f).catch(() => {});
   }
 
   async setAutostart(on: boolean) {
@@ -780,6 +809,7 @@ class Pipeline {
     live.dwell = r.dwell;
     live.updatedAt = t;
     this.syncDwell(r.dwell);
+    this.feedMiniCam(r, t);
     this.store.set({
       engineState: r.state,
       handVisible: r.handVisible,

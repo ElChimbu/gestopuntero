@@ -45,3 +45,29 @@ describe("deslizar con dos dedos: apagado por defecto", () => {
     expect(loadSettings().swipe).toBe(true);
   });
 });
+
+describe("mini-cámara y modo de clic en una configuración vieja", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stored = (o: Record<string, unknown>) =>
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => (k === "gp.settings.v1" ? JSON.stringify(o) : null),
+      setItem: () => {},
+    });
+
+  it("sin los campos nuevos carga con la mini-cámara apagada y visible en capturas", () => {
+    const old = { ...DEFAULT_SETTINGS } as Partial<typeof DEFAULT_SETTINGS>;
+    delete old.miniCam;
+    delete old.miniCamHideInCapture;
+    stored(old);
+    const s = loadSettings();
+    expect(s.miniCam).toBe(false);
+    expect(s.miniCamHideInCapture).toBe(false);
+  });
+
+  it("un modo de clic desconocido vuelve al de siempre", () => {
+    stored({ ...DEFAULT_SETTINGS, clickMode: "telepatia" });
+    expect(loadSettings().clickMode).toBe(DEFAULT_SETTINGS.clickMode);
+    stored({ ...DEFAULT_SETTINGS, clickMode: "pistol" });
+    expect(loadSettings().clickMode).toBe("pistol");
+  });
+});

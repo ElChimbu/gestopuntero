@@ -46,6 +46,10 @@ const HUD_H: f64 = 84.0;
 const DWELL_WINDOW: &str = "dwell";
 /// lado del anillo de permanencia (píxeles lógicos)
 const DWELL_SIZE: f64 = 48.0;
+const MINICAM_WINDOW: &str = "minicam";
+/// mini-cámara flotante (píxeles lógicos)
+const MINICAM_W: f64 = 224.0;
+const MINICAM_H: f64 = 184.0;
 /// Deben coincidir con `additionalBrowserArgs` de tauri.conf.json: todas las ventanas
 /// comparten el mismo entorno de WebView2.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
@@ -375,6 +379,30 @@ async fn hud_message(text: String, tone: String, app: AppHandle) {
     hud(&app, text, &tone);
 }
 
+/// Muestra u oculta la mini-cámara y la excluye (o no) de las capturas de pantalla.
+#[tauri::command]
+fn set_minicam(visible: bool, exclude_capture: bool, app: AppHandle) {
+    let Some(w) = app.get_webview_window(MINICAM_WINDOW) else { return };
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        if !win::exclude_from_capture(hwnd.0, exclude_capture) && exclude_capture {
+            append_log(&app.state::<AppState>(), "mini-cámara: Windows no permite excluirla de las capturas");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = exclude_capture;
+    let _ = if visible { w.show() } else { w.hide() };
+}
+
+/// La X de la mini-cámara: la oculta y avisa a la configuración para que apague el ajuste.
+#[tauri::command]
+fn minicam_close(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(MINICAM_WINDOW) {
+        let _ = w.hide();
+    }
+    let _ = app.emit_to(MAIN_WINDOW, "minicam-closed", ());
+}
+
 #[tauri::command]
 async fn set_autostart(on: bool, app: AppHandle) -> Result<bool, String> {
     let al = app.autolaunch();
@@ -421,9 +449,10 @@ async fn get_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, Stri
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Abrir configuración", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Activar control", true, None::<&str>)?;
+    let minicam = MenuItem::with_id(app, "minicam", "Mostrar u ocultar la mini-cámara", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let exit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &toggle, &sep, &exit])?;
+    let menu = Menu::with_items(app, &[&open, &toggle, &minicam, &sep, &exit])?;
     *app.state::<AppState>().toggle_item.lock().unwrap() = Some(toggle);
 
     let label = app.state::<AppState>().hotkey_status.lock().unwrap().label.clone();
@@ -437,6 +466,10 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "toggle" => {
                 let on = !app.state::<AppState>().enabled.load(Ordering::SeqCst);
                 set_control(app, on, "tray");
+            }
+            // El ajuste vive en la configuración (se guarda allá): ella decide y vuelve a llamar.
+            "minicam" => {
+                let _ = app.emit_to(MAIN_WINDOW, "minicam-toggle", ());
             }
             "quit" => quit(app),
             _ => {}
@@ -501,6 +534,33 @@ fn dwell_indicator(progress: f64, app: AppHandle) {
         }
     }
     let _ = w.emit_to(DWELL_WINDOW, "dwell", p);
+}
+
+/// Mini-cámara: área calibrada y mano, siempre arriba y sin tomar el foco, pero (a diferencia del
+/// indicador) recibe clics para cerrarla y arrastrarla. Nace oculta, arriba a la derecha del
+/// monitor principal; la ventana recuerda dónde la dejaste.
+fn build_minicam(app: &tauri::App) -> tauri::Result<()> {
+    let mut b = WebviewWindowBuilder::new(app, MINICAM_WINDOW, WebviewUrl::App("minicam.html".into()))
+        .title("GestoPuntero — mini-cámara")
+        .inner_size(MINICAM_W, MINICAM_H)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .additional_browser_args(BROWSER_ARGS);
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let scale = m.scale_factor();
+        let x = (m.position().x as f64 + m.size().width as f64) / scale - MINICAM_W - 24.0;
+        let y = m.position().y as f64 / scale + 24.0;
+        b = b.position(x, y);
+    }
+    b.build()?;
+    Ok(())
 }
 
 /// Indicador flotante: transparente, siempre visible, no toma el foco y deja pasar los clics.
@@ -602,6 +662,8 @@ pub fn run() {
             set_mute_others,
             get_foreground_app,
             dwell_indicator,
+            set_minicam,
+            minicam_close,
             hud_message,
             set_autostart,
             release_all,
@@ -650,6 +712,9 @@ pub fn run() {
             }
             if let Err(e) = build_dwell(app) {
                 append_log(&state, &format!("no se pudo crear el anillo de permanencia: {e}"));
+            }
+            if let Err(e) = build_minicam(app) {
+                append_log(&state, &format!("no se pudo crear la mini-cámara: {e}"));
             }
 
             // Monitores: avisar a la interfaz y reubicar el indicador cuando cambian.

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "minicam",
+  "description": "Mini-cámara flotante: además de lo básico, moverse y arrastrarse (recuerda dónde la dejaste)",
+  "windows": ["minicam"],
+  "permissions": ["core:default", "core:window:allow-set-position", "core:window:allow-start-dragging"]
+}

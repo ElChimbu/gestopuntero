@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GestoPuntero — mini-cámara</title>
+    <style>
+      :root {
+        --bg: rgba(13, 18, 20, 0.9);
+        --line: rgba(255, 255, 255, 0.14);
+        --text: #e7eef0;
+        --muted: #93a4aa;
+        --accent: #2dd4bf;
+        --warn: #fbbf24;
+        --press: #f472b6;
+      }
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body { font: 12px/1.3 "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: none; }
+      .panel {
+        box-sizing: border-box; height: 100%; display: flex; flex-direction: column;
+        background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+      }
+      header { display: flex; align-items: center; gap: 6px; padding: 6px 6px 4px 10px; cursor: move; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; pointer-events: none; }
+      .dot.point, .dot.scroll { background: var(--accent); }
+      .dot.press { background: var(--press); }
+      .dot.search { background: var(--warn); }
+      #label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+      #close {
+        flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent;
+        color: var(--muted); font-size: 16px; line-height: 24px; cursor: pointer; padding: 0;
+      }
+      #close:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+      .view { position: relative; flex: 1; margin: 0 8px; }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      footer { padding: 4px 10px 7px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      footer.warn { color: var(--warn); }
+    </style>
+  </head>
+  <body>
+    <div class="panel">
+      <header data-tauri-drag-region>
+        <span class="dot" id="dot"></span>
+        <span id="label">Mini-cámara</span>
+        <button id="close" title="Cerrar la mini-cámara" aria-label="Cerrar la mini-cámara">×</button>
+      </header>
+      <div class="view" data-tauri-drag-region><canvas id="cv"></canvas></div>
+      <footer id="note">Esperando a la cámara…</footer>
+    </div>
+    <script type="module" src="/src/minicam/minicam.ts"></script>
+  </body>
+</html>

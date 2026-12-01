@@ -816,6 +816,14 @@ export function App() {
             <Toggle k="hud" s={s}>
               Indicador en pantalla (pausa, aplauso, pantalla completa…)
             </Toggle>
+            <Toggle k="miniCam" s={s}>
+              Mini-cámara flotante: el área calibrada y tu mano, aunque esta ventana esté minimizada o en la bandeja
+            </Toggle>
+            {st.miniCam && (
+              <Toggle k="miniCamHideInCapture" s={s}>
+                Ocultar la mini-cámara en capturas, grabaciones y pantalla compartida (se sigue viendo en tu monitor)
+              </Toggle>
+            )}
             <Toggle k="physicalPriority" s={s}>
               Prioridad al mouse físico: si lo usás, los gestos esperan un momento
             </Toggle>

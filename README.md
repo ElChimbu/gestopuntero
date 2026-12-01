@@ -41,6 +41,7 @@ El alcance calibrado de la mano se mapea a **todas las pantallas** según su dis
 - **Avisos de calidad** en la vista previa y en el indicador (una vez cada 2 min): poca luz, cámara lenta, reconocimiento lento, mano lejos, mano en el borde, seguimiento que se corta.
 - **Registro de diagnóstico** con tope de 1 MB (se guarda una copia anterior).
 - **Indicador en pantalla**: una píldora breve abajo al centro (no toma el foco, deja pasar los clics) confirma pausa/activación, aplauso, pantalla completa y avisos.
+- **Mini-cámara flotante** (apagada por defecto; en *Ajustes* o en el menú de la bandeja): una ventanita siempre arriba que muestra el cuadro de la cámara, el **área calibrada** y el punto con el que apunta tu mano, en ámbar si se sale del área (el cursor queda pegado al borde). Sigue andando con la configuración minimizada o en la bandeja, que es justo cuando la vista previa se apaga para ahorrar CPU. No lleva imagen: solo unas pocas coordenadas, y únicamente cuando algo cambia. No toma el foco; se arrastra desde arriba (con el mouse o con gestos), recuerda dónde la dejaste y se cierra con la **×**. Opcional: **ocultarla en capturas, grabaciones y pantalla compartida** (Teams, Zoom, OBS), que sigue viéndose en tu monitor; viene apagado para que aparezca si grabás una demostración.
 - **Inicio con Windows** (en la bandeja) y opción de **activar el control al iniciar**.
 - **Mano que controla**: automática, derecha o izquierda, cuando la cámara ve dos manos.
 - **Clic por permanencia** (accesibilidad, apagado por defecto, en *Puntero*): dejar el cursor quieto entre 0,5 y 2 s hace clic. Un anillo alrededor del cursor real muestra cuánto falta. Para el siguiente hay que mover el cursor un poco; tampoco cuenta al aparecer la mano ni después de un scroll, un deslizar o un gesto de dos manos, hasta que muevas el cursor. Convive con la pinza y el chasquido.
@@ -162,7 +163,7 @@ La app mide sola el ritmo de seguimiento mientras la ventana está oculta. Activ
 Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende de Windows se prueba en tu PC.
 
 **Verificado acá:**
-- 174 pruebas de TypeScript (motor de gestos, gatillo de pistola, clic sin corrimiento a 14 fps, dos manos, zoom, deslizar, permanencia, cámara movida, correcciones de la revisión, recuperación, perfiles de cámara y de app, calidad, práctica y prueba de precisión, calibración, reposo) y 19 del ejecutor Rust.
+- 182 pruebas de TypeScript (motor de gestos, gatillo de pistola, clic sin corrimiento a 14 fps, dos manos, zoom, deslizar, permanencia, cámara movida, correcciones de la revisión, recuperación, perfiles de cámara y de app, calidad, práctica y prueba de precisión, mini-cámara, configuración vieja, calibración, reposo) y 19 del ejecutor Rust.
 - Clippy sin advertencias en la app y el ejecutor, compilando para Windows x64; el instalador NSIS se genera por compilación cruzada.
 - En Chrome (mismo motor que WebView2) con cámara simulada: control con video real de una mano; marco con una foto real (pantalla completa); aplauso con sonido sintético (pausa); calibración; práctica guiada sin enviar nada a Windows; reinicio del worker y de la cámara sin perder el control; avisos de calidad. Rendimiento en CPU de 2 núcleos sin placa de video: 13–15 fps, inferencia de 70–80 ms.
 
@@ -189,3 +190,6 @@ Se desarrolla en un entorno Linux sin Windows ni webcam física; lo que depende 
 20. **Probar precisión** con cada tipo de clic (pinza, chasquido, gatillo): anotá el «íconos de N px» de cada uno. Es lo que dice cuál conviene y si el problema es el temblor o el gesto.
 21. Gatillo de pistola: con el pulgar levantado tiene que cargarse (la práctica lo marca), bajarlo hace clic sin correr el cursor, y con el pulgar apoyado en reposo no dispara solo. Probalo también con la mano un poco girada.
 22. Clic sobre la X de una pestaña con la pinza, comparando con la versión anterior: el clic tendría que caer donde apuntabas aunque la PC vaya a 13–15 fps.
+23. Mini-cámara: activala, minimizá la configuración y mandala a la bandeja; el punto tiene que seguir a la mano y ponerse ámbar al salir del área. Al aparecer no debe robarle el foco a la ventana en la que estás escribiendo.
+24. Mini-cámara: arrastrala a otro monitor (con el mouse y con gestos), cerrala con la × y reabrí la app: vuelve apagada; activala de nuevo y aparece donde la dejaste. Desconectá ese monitor: tiene que volver a un lugar visible.
+25. Mini-cámara con «Ocultar en capturas»: en una captura de pantalla (Win + Mayús + S) o en OBS no aparece; en el monitor sí. Sin la opción, aparece en la grabación.
