@@ -33,6 +33,14 @@ export class DetectorScheduler {
     if (which === "two" && hands >= 2) this.twoUntil = t + this.twoModeMs;
   }
 
+  /**
+   * Con la mano fija y otra mano a la vista: el reconocedor de una mano puede quedarse siguiendo a
+   * la ajena, así que se busca con el de dos manos un rato para reencontrar la propia.
+   */
+  boost(t: number): void {
+    if (this.twoEnabled) this.twoUntil = Math.max(this.twoUntil, t + this.twoModeMs);
+  }
+
   /** ¿Se está siguiendo a dos manos en continuo? */
   twoMode(t: number): boolean {
     return this.twoEnabled && t < this.twoUntil;

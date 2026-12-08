@@ -9,9 +9,10 @@ type WasmFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 import { computeFeatures, type HandFeatures } from "../engine/features";
 import { GestureEngine } from "../engine/gestureEngine";
 import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
+import { HandLock } from "../engine/handLock";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
-import type { FromWorker, HandDebug, ToWorker } from "./protocol";
+import type { FromWorker, HandDebug, HandLockInfo, ToWorker } from "./protocol";
 import { DetectorScheduler, Doze } from "./scheduler";
 import { cursorBusy, DeferredCalibration } from "./calibrationGate";
 
@@ -49,6 +50,10 @@ const calibGate = new DeferredCalibration((rect) => engine.setCalibration(rect))
 const engineBusy = () => cursorBusy(engine.currentState, engine.isButtonDown);
 let controlPref: ControlHandPref = "auto";
 let lastControl: Vec2 | null = null;
+const lock = new HandLock();
+let handLock = false;
+/** gestos de dos manos activados (aparte de la mano fija) */
+let twoGestures = true;
 let visible = true;
 let enabled = false;
 let lastTs = 0;
@@ -142,6 +147,7 @@ function emptyResult(actions: Action[]): FromWorker {
     debug: null,
     frameStatus: "",
     metrics: null,
+    lock: null,
   };
 }
 
@@ -221,11 +227,26 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
     if (f) feats.push(f);
   }
 
-  const ci = chooseControlHand(
-    feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
-    controlPref,
-    lastControl,
-  );
+  // Con la mano fija y el control activo, solo manda la mano reclamada; en pausa (vista previa,
+  // calibración, práctica) se elige como siempre.
+  let ci: number;
+  let lockInfo: HandLockInfo | null = null;
+  if (enabled && handLock) {
+    const lr = lock.update(
+      feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp, size: f.palmLength, open: f.open })),
+      controlPref,
+      t,
+    );
+    ci = lr.index;
+    if (lr.state === "locked" && lr.intruder) scheduler.boost(t);
+    lockInfo = { state: lr.state, progress: lr.progress, event: lr.event };
+  } else {
+    ci = chooseControlHand(
+      feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
+      controlPref,
+      lastControl,
+    );
+  }
   const control = ci >= 0 ? feats[ci] : null;
   if (control) lastControl = control.indexMcp;
 
@@ -278,6 +299,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       metrics: control
         ? { pinch: control.pinchRatio, palm: control.palmLength, cx: control.palmCenter.x, cy: control.palmCenter.y }
         : null,
+      lock: lockInfo,
     },
     landmarks ? [landmarks.buffer] : [],
   );
@@ -466,7 +488,14 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       if (c.engine) engine.setConfig(c.engine);
       if (c.twoHand) {
         twoHands.setConfig(c.twoHand);
-        const wanted = !!(c.twoHand.clap || c.twoHand.frame || c.twoHand.zoom);
+        twoGestures = !!(c.twoHand.clap || c.twoHand.frame || c.twoHand.zoom);
+      }
+      if (c.handLock !== undefined && c.handLock !== handLock) {
+        handLock = c.handLock;
+        lock.reset();
+      }
+      if (c.twoHand || c.handLock !== undefined) {
+        const wanted = twoGestures || handLock;
         if (wanted !== twoWanted) {
           twoWanted = wanted;
           void syncTwoHandLandmarker();
@@ -480,6 +509,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     case "enabled": {
       enabled = msg.enabled;
+      lock.reset();
       doze.wake(performance.now());
       twoHands.reset();
       post(emptyResult(engine.setEnabled(msg.enabled)));

@@ -225,6 +225,13 @@ export function Preview({ s }: Props) {
             ))}
           </ul>
         )}
+        {s.enabled && s.handLock?.state === "waiting" && (
+          <div className="preview-badge">
+            {s.handLock.progress > 0
+              ? `Mano fija: sostené la palma… ${Math.round(s.handLock.progress * 100)} %`
+              : "Mano fija: mostrá la palma abierta 1 s para tomar el control"}
+          </div>
+        )}
         {s.enabled && s.frameProgress > 0 && s.frameProgress < 1 && (
           <div className="preview-badge right">Marco… sostené</div>
         )}

@@ -81,6 +81,8 @@ export interface PipelineState {
   lastHud: (HudMessage & { at: number }) | null;
   hands: number;
   frameProgress: number;
+  /** mano fija: estado y avance del reclamo (null = apagada o en pausa) */
+  handLock: { state: "waiting" | "locked"; progress: number } | null;
   dozing: boolean;
   twoMode: boolean;
   audio: "off" | "on" | "error";
@@ -200,6 +202,7 @@ class Pipeline {
       lastHud: null,
       hands: 0,
       frameProgress: 0,
+      handLock: null,
       dozing: false,
       twoMode: false,
       audio: "off",
@@ -815,7 +818,10 @@ class Pipeline {
       handVisible: r.handVisible,
       hands: r.hands,
       frameProgress: Math.round(r.frameProgress * 10) / 10,
+      handLock: r.lock ? { state: r.lock.state, progress: Math.round(r.lock.progress * 10) / 10 } : null,
     });
+    if (r.lock?.event === "claimed") void native.hudMessage("Mano fija: tenés el control");
+    if (r.lock?.event === "lost") void native.hudMessage("Se soltó la mano fija: mostrá la palma 1 s para retomar", "warn");
     const m = r.metrics;
     const calibrating = this.calib.active;
     if (calibrating) {

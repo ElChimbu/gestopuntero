@@ -34,6 +34,8 @@ export interface Settings {
   /** ajustar la calibración sola si la cámara se movió */
   autoRecalibrate: boolean;
   controlHand: ControlHand;
+  /** mano fija: con varias personas a la vista, solo controla la que mostró la palma */
+  handLock: boolean;
   monitorMode: MonitorMode;
   physicalPriority: boolean;
   hud: boolean;
@@ -72,6 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dwellMs: 900,
   autoRecalibrate: true,
   controlHand: "auto",
+  handLock: false,
   monitorMode: "all",
   physicalPriority: true,
   hud: true,

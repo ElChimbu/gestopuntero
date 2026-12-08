@@ -6,6 +6,7 @@ import type {
   Handedness,
   Vec2,
 } from "../engine/types";
+import type { HandLockState } from "../engine/handLock";
 import type { TwoHandConfig, TwoHandEvent } from "../engine/twoHands";
 
 export type ControlHand = "auto" | Handedness;
@@ -14,6 +15,16 @@ export interface TrackerConfig {
   engine: Partial<EngineConfig>;
   twoHand: Partial<TwoHandConfig>;
   controlHand: ControlHand;
+  /** mano fija: solo controla la mano que se reclamó con la palma abierta */
+  handLock: boolean;
+}
+
+/** estado de la mano fija (null = apagada o en pausa) */
+export interface HandLockInfo {
+  state: HandLockState;
+  /** avance del reclamo (0..1) */
+  progress: number;
+  event: "claimed" | "lost" | null;
 }
 
 /** Mensajes del hilo principal al worker de seguimiento. */
@@ -58,6 +69,8 @@ export interface FrameResult {
   frameStatus: string;
   /** medidas crudas de la mano que controla (perfiles, avisos de calidad, práctica) */
   metrics: HandMetrics | null;
+  /** mano fija */
+  lock: HandLockInfo | null;
 }
 
 export interface HandMetrics {

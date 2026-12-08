@@ -760,8 +760,20 @@ export function App() {
                 <option value="Left">Izquierda</option>
               </select>
             </label>
+            <Toggle k="handLock" s={s}>
+              Mano fija: con varias personas a la vista, controla solo quien mostró la palma abierta 1 s
+            </Toggle>
+            {st.handLock && (
+              <p className="muted small">
+                {s.enabled && s.handLock
+                  ? s.handLock.state === "locked"
+                    ? "Tenés el control; las demás manos se ignoran. Si tu mano no se ve 3 s, se suelta."
+                    : "Nadie tiene el control: mostrá la palma abierta y quieta 1 s."
+                  : "Al activar el control, mostrá la palma abierta y quieta 1 s para tomarlo."}
+              </p>
+            )}
             <p className="muted small">
-              {st.clap || st.frame
+              {st.clap || st.frame || st.zoom || st.handLock
                 ? `Se siguen hasta dos manos (${s.hands} a la vista).`
                 : "Sin gestos de dos manos se sigue una sola mano: usa menos CPU."}
             </p>

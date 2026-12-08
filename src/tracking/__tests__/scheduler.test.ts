@@ -34,6 +34,17 @@ describe("búsqueda de la segunda mano", () => {
     s.twoEnabled = false;
     for (let t = 0; t < 1000; t += 33) expect(s.pick(t)).toBe("one");
   });
+
+  it("con la mano fija y otra mano a la vista busca con el de dos un rato", () => {
+    const s = new DetectorScheduler();
+    s.pick(0);
+    s.boost(10);
+    for (let t = 33; t < 1500; t += 33) expect(s.pick(t)).toBe("two");
+    expect(s.twoMode(1600)).toBe(false);
+    s.twoEnabled = false;
+    s.boost(2000);
+    expect(s.pick(2033)).toBe("one");
+  });
 });
 
 describe("modo reposo", () => {

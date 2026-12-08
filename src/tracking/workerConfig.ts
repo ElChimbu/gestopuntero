@@ -11,7 +11,8 @@ export function pinchThresholds(close: number) {
 }
 
 export function wantsTwoHands(st: Settings): boolean {
-  return st.clap || st.frame || st.zoom;
+  // la mano fija también necesita el reconocedor de dos manos para reencontrar la propia
+  return st.clap || st.frame || st.zoom || st.handLock;
 }
 
 export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWorker, { type: "config" }> {
@@ -42,6 +43,7 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
       engine,
       twoHand: { clap: st.clap, frame: st.frame, clapAudio: st.clapMic, zoom: st.zoom },
       controlHand: st.controlHand,
+      handLock: st.handLock,
     },
   };
 }

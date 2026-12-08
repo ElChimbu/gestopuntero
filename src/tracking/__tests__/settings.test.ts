@@ -58,10 +58,12 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
     const old = { ...DEFAULT_SETTINGS } as Partial<typeof DEFAULT_SETTINGS>;
     delete old.miniCam;
     delete old.miniCamHideInCapture;
+    delete old.handLock;
     stored(old);
     const s = loadSettings();
     expect(s.miniCam).toBe(false);
     expect(s.miniCamHideInCapture).toBe(false);
+    expect(s.handLock).toBe(false);
   });
 
   it("un modo de clic desconocido vuelve al de siempre", () => {
