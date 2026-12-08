@@ -7,6 +7,8 @@ import type { ControlHand } from "./protocol";
 export interface Settings {
   cameraId: string | null;
   smoothing: number;
+  /** precisión al mover lento (apagada por defecto; una config vieja sin el campo queda apagada) */
+  precisionGain: boolean;
   pinchClose: number;
   /** 0 = apuntar con el nudillo, 1 = con la punta del índice */
   tipWeight: number;
@@ -54,6 +56,7 @@ const CAL_PREFIX = "gp.calibration.v1.";
 export const DEFAULT_SETTINGS: Settings = {
   cameraId: null,
   smoothing: 0.55,
+  precisionGain: false,
   pinchClose: 0.32,
   tipWeight: 0.2,
   scrollSpeed: 8,

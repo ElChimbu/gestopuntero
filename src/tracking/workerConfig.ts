@@ -19,6 +19,7 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
   const th = pinchThresholds(st.pinchClose);
   const engine: Partial<EngineConfig> = {
     smoothing: st.smoothing,
+    precisionGain: st.precisionGain,
     pinchCloseRatio: th.close,
     pinchOpenRatio: th.open,
     pinchApproachRatio: th.approach,

@@ -41,7 +41,15 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
 }
 
 /** Resultado de la prueba de precisión, con una lectura de qué es lo que falla. */
-function PrecisionResultView({ r, clickMode }: { r: PrecisionResult; clickMode: Settings["clickMode"] }) {
+function PrecisionResultView({
+  r,
+  clickMode,
+  precisionGain,
+}: {
+  r: PrecisionResult;
+  clickMode: Settings["clickMode"];
+  precisionGain: boolean;
+}) {
   // Si el cursor ya tiembla tanto como se corre el clic, el problema es el temblor, no el gesto.
   const shaky = r.jitterPx >= r.medianPx * 0.8;
   return (
@@ -55,7 +63,9 @@ function PrecisionResultView({ r, clickMode }: { r: PrecisionResult; clickMode: 
       </p>
       <p className="muted small">
         {shaky
-          ? "El temblor pesa más que el gesto: subí el suavizado, acercate a la cámara o mejorá la luz."
+          ? precisionGain
+            ? "El temblor pesa más que el gesto: subí el suavizado, acercate a la cámara o mejorá la luz."
+            : "El temblor pesa más que el gesto: activá «Precisión al mover lento» (en Puntero) o subí el suavizado, y volvé a medir."
           : "El gesto corre más al cursor que el temblor: probá otro tipo de clic (en Ajustes) y volvé a medir."}
       </p>
     </div>
@@ -83,7 +93,13 @@ function PracticePanel({ s }: { s: PipelineState }) {
               Sensibilidad de la pinza ajustada a tu mano: {p.measure.suggestedClose.toFixed(2)}.
             </p>
           )}
-          {p.measure.precision && <PrecisionResultView r={p.measure.precision} clickMode={s.settings.clickMode} />}
+          {p.measure.precision && (
+            <PrecisionResultView
+              r={p.measure.precision}
+              clickMode={s.settings.clickMode}
+              precisionGain={s.settings.precisionGain}
+            />
+          )}
           {p.steps.some((x) => x.status === "skipped") && (
             <p className="muted">Los gestos salteados podés practicarlos de nuevo cuando quieras.</p>
           )}
@@ -631,6 +647,10 @@ export function App() {
               ends={["Nudillo (más estable)", "Punta (más fino)"]}
               onChange={(v) => pipeline.setSetting("tipWeight", v)}
             />
+            <Toggle k="precisionGain" s={s}>
+              Precisión al mover lento: con la mano lenta el cursor se mueve menos (hasta 0,4×) para afinar sobre
+              íconos chicos; un movimiento rápido vuelve a lo normal
+            </Toggle>
             <Slider
               label="Sensibilidad de la pinza"
               value={st.pinchClose}

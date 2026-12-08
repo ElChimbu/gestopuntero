@@ -1,4 +1,4 @@
-import { OneEuro2D, smoothingToFilter } from "./filters";
+import { OneEuro2D, PRECISION, smoothingToFilter, speedGain } from "./filters";
 import { computeFeatures, HandFeatures, mapToUnit } from "./features";
 import { constrainToScreens, targetRect } from "./screens";
 import { SwipeDetector } from "./swipe";
@@ -367,7 +367,7 @@ export class GestureEngine {
         break;
       case "pinching":
       case "dragging":
-        this.stepPressed(actions, fp, tMs);
+        this.stepPressed(actions, fp, tMs, dt);
         break;
       case "scrolling":
         this.stepScrolling(actions, features, fp, tMs, dt);
@@ -578,15 +578,7 @@ export class GestureEngine {
       return;
     }
 
-    if ((this.offset.x !== 0 || this.offset.y !== 0) && this.prevFiltered) {
-      // El desfase se absorbe a medida que la mano se mueve, nunca solo.
-      const moved = this.screenDist(fp, this.prevFiltered);
-      const k = Math.exp(-moved / OFFSET_ABSORB_DISTANCE);
-      this.offset = { x: this.offset.x * k, y: this.offset.y * k };
-      if (Math.abs(this.offset.x) < 1e-4 && Math.abs(this.offset.y) < 1e-4) {
-        this.offset = { x: 0, y: 0 };
-      }
-    }
+    this.applyGain(fp, dt);
 
     const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
     this.emitMove(actions, target);
@@ -615,6 +607,43 @@ export class GestureEngine {
     }
   }
 
+  /**
+   * Desfase entre la mano y el cursor en este cuadro.
+   *  - Sin precisión: el desfase (de un clic o un scroll) se absorbe a medida que la mano se
+   *    mueve, nunca solo.
+   *  - Con precisión al mover lento: la parte del paso que el cursor no recorre se suma al
+   *    desfase, y solo un movimiento rápido lo absorbe; así un ajuste fino lento no se deshace y
+   *    un movimiento rápido vuelve a la correspondencia de siempre entre mano y pantalla.
+   */
+  private applyGain(fp: Vec2, dt: number, absorb = true): void {
+    const prev = this.prevFiltered;
+    if (!prev) return;
+    const moved = this.screenDist(fp, prev);
+    let fast = 1;
+    if (this.cfg.precisionGain) {
+      const g = speedGain(moved / Math.max(dt / 1000, 1e-3));
+      fast = (g - PRECISION.minGain) / (1 - PRECISION.minGain);
+      if (g < 1) {
+        let ox = this.offset.x - (1 - g) * (fp.x - prev.x);
+        let oy = this.offset.y - (1 - g) * (fp.y - prev.y);
+        const mag = Math.hypot(ox * this.cfg.layout.aspect, oy);
+        if (mag > PRECISION.maxOffset) {
+          ox *= PRECISION.maxOffset / mag;
+          oy *= PRECISION.maxOffset / mag;
+        }
+        this.offset = { x: ox, y: oy };
+      }
+    }
+    if (!absorb && !this.cfg.precisionGain) return;
+    if (this.offset.x !== 0 || this.offset.y !== 0) {
+      const k = Math.exp((-moved * fast) / OFFSET_ABSORB_DISTANCE);
+      this.offset = { x: this.offset.x * k, y: this.offset.y * k };
+      if (Math.abs(this.offset.x) < 1e-4 && Math.abs(this.offset.y) < 1e-4) {
+        this.offset = { x: 0, y: 0 };
+      }
+    }
+  }
+
   /** Mantiene el cursor quieto en este cuadro (reanclando el desfase para no saltar después). */
   private holdCursor(fp: Vec2, t: number): void {
     if (!this.cursor) this.cursor = this.constrain(fp);
@@ -640,7 +669,7 @@ export class GestureEngine {
     this.history = [];
   }
 
-  private stepPressed(actions: Action[], fp: Vec2, t: number): void {
+  private stepPressed(actions: Action[], fp: Vec2, t: number, dt: number): void {
     const cfg = this.cfg;
     this.openCount = this.press > this.pressOpen ? this.openCount + 1 : 0;
 
@@ -668,6 +697,9 @@ export class GestureEngine {
         this.deferredPress = null;
       }
       if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+    } else {
+      // arrastre: el desfase queda fijo salvo con la precisión al mover lento
+      this.applyGain(fp, dt, false);
     }
 
     const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });

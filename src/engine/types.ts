@@ -162,6 +162,8 @@ export interface EngineConfig {
   dwellMs: number;
   /** radio de «quieto», en altos del escritorio virtual */
   dwellRadius: number;
+  /** precisión al mover lento: con la mano lenta el cursor recorre menos que la mano */
+  precisionGain: boolean;
 }
 
 export const DEFAULT_CONFIG: EngineConfig = {
@@ -198,6 +200,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   dwellClick: false,
   dwellMs: 900,
   dwellRadius: 0.015,
+  precisionGain: false,
 };
 
 export const DEFAULT_CALIBRATION: CalibrationRect = {

@@ -62,6 +62,20 @@ export class OneEuro2D {
   }
 }
 
+/**
+ * Precisión al mover lento: ganancia del cursor según la velocidad de la mano (altos de pantalla
+ * por segundo, ya filtrada). Por debajo de `slow` el cursor recorre `minGain` de lo que se mueve
+ * la mano (también achica el temblor que se ve); por encima de `fast`, 1:1.
+ */
+export const PRECISION = { minGain: 0.4, slow: 0.08, fast: 0.45, maxOffset: 0.25 } as const;
+
+export function speedGain(speed: number): number {
+  const { minGain, slow, fast } = PRECISION;
+  if (speed <= slow) return minGain;
+  if (speed >= fast) return 1;
+  return minGain + ((1 - minGain) * (speed - slow)) / (fast - slow);
+}
+
 /** Traduce el control "Suavizado" (0..1) a parámetros del filtro en unidades de pantalla. */
 export function smoothingToFilter(smoothing: number): { minCutoff: number; beta: number } {
   const s = Math.min(Math.max(smoothing, 0), 1);
