@@ -64,6 +64,14 @@ export interface ControlStateEvent {
 
 type Unlisten = () => void;
 
+/** Rectángulo en el escritorio virtual (0..1). */
+export interface ScreenRect01 {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** Dónde está el teclado en pantalla (escritorio virtual 0..1); `rect` nulo si está cerrado. */
 export interface KeyboardPlacement {
   rect: { x: number; y: number; w: number; h: number } | null;
@@ -330,6 +338,17 @@ export const native = {
   /** Prende o apaga el aviso de foco en campos de texto (UI Automation; nunca lee el texto). */
   setTextFocusWatch(on: boolean): Promise<void> {
     return isTauri ? tauriInvoke("set_text_focus_watch", { on }) : Promise.resolve();
+  },
+
+  /** Prende o apaga el imán universal (UI Automation; solo tipo de control y posición). */
+  setUiMagnet(on: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_ui_magnet", { on }) : Promise.resolve();
+  },
+
+  /** Control tocable cerca del cursor (escritorio virtual 0..1), o null si no hay. */
+  onUiMagnet(cb: (t: { rect: ScreenRect01; area: ScreenRect01 } | null) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<{ rect: ScreenRect01; area: ScreenRect01 } | null>("ui-magnet", cb);
   },
 
   /** El foco pasó a otro elemento de otra app: ¿es un campo de texto editable? */

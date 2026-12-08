@@ -88,7 +88,7 @@ fn place_on(m: &MonitorInfo, top: bool) -> (i32, i32, i32, i32) {
 }
 
 /// Pasa un rectángulo en píxeles físicos al escritorio virtual (0..1).
-fn normalize(mons: &[MonitorInfo], r: (i32, i32, i32, i32)) -> NormRect {
+pub(crate) fn normalize(mons: &[MonitorInfo], r: (i32, i32, i32, i32)) -> NormRect {
     let x0 = mons.iter().map(|m| m.x).min().unwrap_or(0);
     let y0 = mons.iter().map(|m| m.y).min().unwrap_or(0);
     let x1 = mons.iter().map(|m| m.x + m.w).max().unwrap_or(1920);

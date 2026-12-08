@@ -6,6 +6,7 @@ mod foreground;
 mod keyboard;
 #[cfg(windows)]
 mod text_focus;
+mod ui_magnet;
 mod hotkey;
 mod monitors;
 #[cfg(windows)]
@@ -453,6 +454,12 @@ fn set_text_focus_watch(on: bool, app: AppHandle) {
     let _ = (on, app);
 }
 
+/// Prende o apaga el imán universal (evento `ui-magnet` con el control tocable cerca del cursor).
+#[tauri::command]
+fn set_ui_magnet(on: bool, app: AppHandle) {
+    ui_magnet::set(on, &app);
+}
+
 /// ⇅ del teclado: lo pasa arriba o abajo del monitor.
 #[tauri::command]
 fn keyboard_flip(app: AppHandle) -> keyboard::KeyboardPlacement {
@@ -794,6 +801,7 @@ pub fn run() {
             keyboard_show,
             keyboard_show_for_field,
             set_text_focus_watch,
+            set_ui_magnet,
             keyboard_flip,
             keyboard_type,
             keyboard_key,

@@ -6,7 +6,20 @@
 import { computeFeatures, type HandFeatures } from "../engine/features";
 import type { Handedness, Vec3 } from "../engine/types";
 
-export type PoseLabel = "point" | "open" | "fist" | "pinch" | "middleTap" | "ringTap" | "pistol" | "trigger" | "v" | "call" | "claw";
+export type PoseLabel =
+  | "point"
+  | "open"
+  | "fist"
+  | "pinch"
+  | "middleTap"
+  | "ringTap"
+  | "pistol"
+  | "trigger"
+  | "v"
+  | "call"
+  | "claw"
+  /** un gesto propio que graba el usuario (Mis gestos) */
+  | "custom";
 
 export interface PoseStep {
   id: PoseLabel;
@@ -211,7 +224,7 @@ export interface PoseScore {
   confusedShare: number;
 }
 
-function toVec3(a: readonly number[]): Vec3[] {
+export function toVec3(a: readonly number[]): Vec3[] {
   const out: Vec3[] = [];
   for (let i = 0; i + 2 < a.length; i += 3) out.push({ x: a[i], y: a[i + 1], z: a[i + 2] });
   return out;

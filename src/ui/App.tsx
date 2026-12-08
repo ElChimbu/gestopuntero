@@ -8,6 +8,7 @@ import { appName, type AppProfile } from "../tracking/appProfiles";
 import { MATCH_MAX } from "../engine/faceId";
 import { POSES, type PoseLabel, type RuleLabel } from "../tracking/recorder";
 import { Preview } from "./Preview";
+import { CustomGesturesCard } from "./CustomGestures";
 
 function useStore(): PipelineState {
   return useSyncExternalStore(pipeline.store.subscribe, pipeline.store.get);
@@ -816,6 +817,27 @@ export function App() {
 
           <section className="card">
             <h2>Puntero</h2>
+            <label className="field">
+              <span>Cómo sigue la mano</span>
+              <select
+                value={st.pointerMode}
+                onChange={(e) => pipeline.setSetting("pointerMode", e.target.value as Settings["pointerMode"])}
+              >
+                <option value="absolute">Normal: la mano señala el lugar de la pantalla</option>
+                <option value="relative">Apoyado, como un touchpad: la mano baja y descansada</option>
+              </select>
+            </label>
+            <Toggle k="uiMagnet" s={s}>
+              Imán: con la mano lenta, el cursor se engancha al centro del botón, enlace o casilla más cercano (Windows
+              avisa dónde están; no se lee ningún texto)
+            </Toggle>
+            {st.pointerMode === "relative" && (
+              <p className="muted small">
+                El cursor se mueve con el desplazamiento de la mano, como un mouse. Para reubicar la mano sin mover el
+                cursor, abrila entera (o sacala de la vista) y volvé a apuntar con el índice. Calibrá un área chica y baja,
+                donde la mano descansa.
+              </p>
+            )}
             <Slider
               label="Suavizado"
               value={st.smoothing}
@@ -994,6 +1016,8 @@ export function App() {
                 : "Sin gestos de dos manos se sigue una sola mano: usa menos CPU."}
             </p>
           </section>
+
+          <CustomGesturesCard s={s} />
 
           <section className="card">
             <h2>Pantallas</h2>

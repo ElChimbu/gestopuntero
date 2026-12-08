@@ -27,6 +27,7 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
     tipWeight: st.tipWeight,
     layout,
     monitorMode: st.monitorMode,
+    pointerMode: st.pointerMode,
     scrollNotchesPerPalm: st.scrollSpeed,
     scrollInvert: st.scrollInvert,
     scrollHorizontal: st.scrollHorizontal,
@@ -48,6 +49,7 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
       twoHand: { clap: st.clap, frame: st.frame, clapAudio: st.clapMic, zoom: st.zoom },
       controlHand: st.controlHand,
       timeOut: st.timeOut,
+      customGestures: st.customGestures,
       adminOnly: st.adminOnly,
     },
   };

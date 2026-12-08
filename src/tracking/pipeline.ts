@@ -19,6 +19,10 @@ import {
   type RecorderView,
   type SampleSet,
 } from "./recorder";
+import type { Hotkey } from "../engine/customPose";
+import { MAX_CUSTOM_GESTURES, newCustomGesture, templateFromSamples } from "./customGestures";
+import { hotkeyLabel } from "./hotkeys";
+import { FatigueMonitor } from "./fatigue";
 import {
   isTauri,
   native,
@@ -60,7 +64,7 @@ import {
   type ProfileMode,
 } from "./profiles";
 import { QUALITY_TEXT, QualityMonitor, type QualityIssue } from "./quality";
-import type { FromWorker, HandDebug, ToWorker, WorkerStats } from "./protocol";
+import type { CustomInfo, FromWorker, HandDebug, ToWorker, WorkerStats } from "./protocol";
 import {
   aspectMismatch,
   aspectName,
@@ -141,6 +145,12 @@ export interface PipelineState {
   practice: PracticeView | null;
   /** grabador de muestras en curso */
   recording: RecorderView | null;
+  /** grabando un gesto propio (Mis gestos) */
+  customRecording: RecorderView | null;
+  /** resultado de la última grabación de un gesto propio */
+  customMessage: { text: string; warn: boolean } | null;
+  /** gesto propio que se está sosteniendo y su avance */
+  customHolding: { name: string; progress: number } | null;
   /** resultado de la última grabación: cómo leen las reglas actuales cada pose */
   recordResult: {
     samples: number;
@@ -207,8 +217,13 @@ class Pipeline {
   private readonly autoKb = new AutoKeyboard();
   private autoKbTimer: ReturnType<typeof setTimeout> | undefined;
   private textFocusWatch = false;
+  /** imán universal: control tocable cerca del cursor (lo avisa Rust) */
+  private uiMagnet: KeyMagnet | null = null;
+  private uiMagnetWatch = false;
   private lastDeniedHud = -Infinity;
   private recorder: RecorderSession | null = null;
+  private customRec: { name: string; hotkey: Hotkey; session: RecorderSession } | null = null;
+  private readonly fatigue = new FatigueMonitor();
   /** última grabación terminada (para guardarla), solo en memoria hasta que se guarde */
   private recordedSet: SampleSet | null = null;
   private worker: Worker | null = null;
@@ -287,6 +302,9 @@ class Pipeline {
       practice: null,
       recording: null,
       recordResult: null,
+      customRecording: null,
+      customMessage: null,
+      customHolding: null,
       hotkey: null,
       hotkeyOptions: [],
       platformSupported: false,
@@ -345,6 +363,7 @@ class Pipeline {
     await native.onMiniCamToggle(() => this.setSetting("miniCam", !this.settings.miniCam));
     await native.onKeyboardToggle(() => void this.toggleKeyboard());
     await native.onTextFocus((editable) => this.onTextFocus(editable));
+    await native.onUiMagnet((t) => this.onUiMagnet(t));
     await native.onKeyboardPlacement((p) => this.onKeyboardPlacement(p));
     await native.onKeyboardKeys((keys) => {
       this.kbKeys = keys;
@@ -527,8 +546,10 @@ class Pipeline {
     if (on && this.practiceSession) this.stopPractice();
     // la grabación de muestras no mueve el mouse: activar el control la corta (lo grabado se descarta)
     if (on && this.recorder) this.stopRecording();
+    if (on && this.customRec) this.cancelCustomRecording();
     this.store.set({ enabled: on });
     this.syncTextFocusWatch();
+    this.syncUiMagnet();
     this.syncWorkerEnabled();
     void this.syncAudio();
     if (this.hiddenSession && on) this.hiddenSession.enabled = true;
@@ -545,6 +566,10 @@ class Pipeline {
     else if (key === "miniCam" || key === "miniCamHideInCapture") this.syncMiniCam();
     else if (key === "appProfiles") this.applyAppContext();
     else if (key === "keyboardAuto") this.syncTextFocusWatch();
+    else if (key === "uiMagnet") {
+      this.syncUiMagnet();
+      this.pushConfig();
+    }
     else this.pushConfig();
     if (key === "clap" || key === "clapMic") void this.syncAudio();
   }
@@ -632,7 +657,10 @@ class Pipeline {
     if (this.practiceSession) eff.dwellClick = false;
     const msg = workerConfig(eff, this.layout);
     msg.config.adminFace = this.adminFace;
-    if (msg.config.engine) msg.config.engine.keyMagnet = this.keyMagnet;
+    if (msg.config.engine) {
+      msg.config.engine.keyMagnet = this.keyMagnet;
+      msg.config.engine.uiMagnet = this.settings.uiMagnet ? this.uiMagnet : null;
+    }
     this.send(msg);
   }
 
@@ -651,6 +679,25 @@ class Pipeline {
     this.textFocusWatch = on;
     void native.setTextFocusWatch(on);
     if (!on) clearTimeout(this.autoKbTimer);
+  }
+
+  /** El imán universal corre solo con el control activo y la opción prendida. */
+  private syncUiMagnet() {
+    const on = this.settings.uiMagnet && this.store.get().enabled;
+    if (on === this.uiMagnetWatch) return;
+    this.uiMagnetWatch = on;
+    void native.setUiMagnet(on);
+    if (!on && this.uiMagnet) {
+      this.uiMagnet = null;
+      this.pushConfig();
+    }
+  }
+
+  private onUiMagnet(t: { rect: ScreenRect; area: ScreenRect } | null) {
+    const m = t && this.uiMagnetWatch ? { area: t.area, keys: [t.rect] } : null;
+    if (!m && !this.uiMagnet) return;
+    this.uiMagnet = m;
+    this.pushConfig();
   }
 
   /** El foco entró en otro elemento de otra app: abrir o cerrar el teclado si corresponde. */
@@ -1032,6 +1079,18 @@ class Pipeline {
       frameProgress: Math.round(r.frameProgress * 10) / 10,
       timeOutProgress: r.timeOut ? Math.round(r.timeOut.progress * 10) / 10 : 0,
     });
+    this.onCustomResult(r.custom);
+    // aviso de cansancio: solo con el brazo en el aire (modo normal) y el control activo
+    if (this.store.get().enabled && this.settings.pointerMode === "absolute") {
+      if (this.fatigue.update(r.handVisible, t)) {
+        void native.hudMessage(
+          `Llevás ${this.fatigue.minutes} min con el brazo arriba: probá el modo apoyado (Puntero) o descansá con la «T»`,
+          "warn",
+        );
+      }
+    } else {
+      this.fatigue.reset();
+    }
     if (r.timeOut?.faceScore != null && r.timeOut.faceScore !== this.store.get().adminScore)
       this.store.set({ adminScore: r.timeOut.faceScore });
     if (r.timeOut?.event === "denied" && t - this.lastDeniedHud > 4000) {
@@ -1177,6 +1236,10 @@ class Pipeline {
   }
 
   private feedRecorder(raw: RawHand | null, t: number) {
+    if (this.customRec) {
+      this.feedCustom(raw, t);
+      return;
+    }
     if (!this.recorder) return;
     this.recorder.frame(raw, t);
     this.publishRecording(t);
@@ -1219,6 +1282,100 @@ class Pipeline {
       recordResult: { samples: set.samples.length, scores: evaluateSamples(set), savedPath: null, error: null },
     });
     void native.logDiagnostic(`muestras: ${set.samples.length} cuadros grabados`);
+  }
+
+  // ─────────────────────────── gestos propios (Mis gestos) ───────────────────────────
+
+  /** Graba una postura propia (2 s para acomodar la mano y ~3,5 s grabando). No envía nada a Windows. */
+  async startCustomRecording(name: string, hotkey: Hotkey) {
+    if (this.settings.customGestures.length >= MAX_CUSTOM_GESTURES) {
+      this.store.set({ customMessage: { text: `Hay ${MAX_CUSTOM_GESTURES} gestos propios: borrá uno para grabar otro.`, warn: true } });
+      return;
+    }
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+    const t = performance.now();
+    const session = new RecorderSession(t, [
+      { id: "custom", title: name, instruction: "Hacé tu gesto con la mano que controla y sostenelo, moviéndola apenas." },
+    ]);
+    this.customRec = { name, hotkey, session };
+    this.store.set({ customRecording: session.view(t), customMessage: null });
+    this.send({ type: "record", on: true });
+  }
+
+  cancelCustomRecording() {
+    if (!this.customRec) return;
+    this.customRec = null;
+    this.send({ type: "record", on: false });
+    this.store.set({ customRecording: null });
+  }
+
+  private feedCustom(raw: RawHand | null, t: number) {
+    const rec = this.customRec;
+    if (!rec) return;
+    rec.session.frame(raw, t);
+    if (rec.session.done) {
+      this.finishCustom();
+      return;
+    }
+    const v = rec.session.view(t);
+    v.progress = Math.round(v.progress * 20) / 20;
+    const prev = this.store.get().customRecording;
+    if (!prev || prev.phase !== v.phase || prev.progress !== v.progress || prev.handVisible !== v.handVisible)
+      this.store.set({ customRecording: v });
+  }
+
+  private finishCustom() {
+    const rec = this.customRec;
+    if (!rec) return;
+    this.customRec = null;
+    this.send({ type: "record", on: false });
+    const st = this.settings;
+    const set = rec.session.dataset({
+      tipWeight: st.tipWeight,
+      pinchClose: pinchThresholds(st.pinchClose).close,
+      triggerClose: DEFAULT_CONFIG.triggerCloseRatio,
+    });
+    const res = templateFromSamples(set.samples, st.customGestures, set.settings);
+    if (!res.template) {
+      this.store.set({ customRecording: null, customMessage: { text: res.error ?? "No se pudo grabar.", warn: true } });
+      return;
+    }
+    const g = newCustomGesture(rec.name, rec.hotkey, res.template);
+    this.setSetting("customGestures", [...st.customGestures, g]);
+    const ok = `Listo: «${g.name}» dispara ${hotkeyLabel(g.hotkey)}. Activá el control y sostenelo quieto ~0,6 s.`;
+    this.store.set({
+      customRecording: null,
+      customMessage: { text: [ok, ...res.warnings].join(" "), warn: res.warnings.length > 0 },
+    });
+    void native.logDiagnostic(`gesto propio grabado: ${set.samples.length} cuadros, umbral ${res.template.threshold.toFixed(2)}`);
+  }
+
+  deleteCustomGesture(id: string) {
+    this.setSetting(
+      "customGestures",
+      this.settings.customGestures.filter((g) => g.id !== id),
+    );
+  }
+
+  setCustomGestureEnabled(id: string, enabled: boolean) {
+    this.setSetting(
+      "customGestures",
+      this.settings.customGestures.map((g) => (g.id === id ? { ...g, enabled } : g)),
+    );
+  }
+
+  private onCustomResult(c: CustomInfo | null) {
+    const list = this.settings.customGestures;
+    const holding = c && c.holding >= 0 && c.progress > 0 && list[c.holding] ? { name: list[c.holding].name, progress: Math.round(c.progress * 10) / 10 } : null;
+    const prev = this.store.get().customHolding;
+    if (holding?.name !== prev?.name || holding?.progress !== prev?.progress) this.store.set({ customHolding: holding });
+    if (c && c.fired >= 0 && list[c.fired]) {
+      const g = list[c.fired];
+      void native.hudMessage(`«${g.name}»: ${hotkeyLabel(g.hotkey)}`);
+    }
   }
 
   /** Guarda la última grabación en Documentos\GestoPuntero\muestras. */

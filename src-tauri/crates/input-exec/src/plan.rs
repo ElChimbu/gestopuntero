@@ -9,6 +9,27 @@ pub enum Shortcut {
     PrevDesktop,
     Back,
     Forward,
+    /// atajo de un gesto propio: `mods` = bits de `MOD_*`, `vk` ya validada con `hotkey_vk_allowed`
+    Custom { mods: u8, vk: u16 },
+}
+
+pub const MOD_CTRL: u8 = 1;
+pub const MOD_ALT: u8 = 2;
+pub const MOD_SHIFT: u8 = 4;
+pub const MOD_WIN: u8 = 8;
+
+/// Teclas que puede disparar un gesto propio: letras, números, F1–F12, edición, navegación,
+/// Impr Pant y multimedia. Nunca botones del mouse ni modificadores sueltos (quedarían apretados).
+pub fn hotkey_vk_allowed(vk: u16) -> bool {
+    matches!(vk,
+        0x41..=0x5A // A–Z
+        | 0x30..=0x39 // 0–9
+        | 0x70..=0x7B // F1–F12
+        | 0x08 | 0x09 | 0x0D | 0x1B | 0x20 // Retroceso, Tab, Enter, Esc, espacio
+        | 0x21..=0x28 // RePág, AvPág, Fin, Inicio, flechas
+        | 0x2C | 0x2D | 0x2E // Impr Pant, Insert, Supr
+        | 0xAD..=0xB3 // silencio, volumen, multimedia
+    )
 }
 
 impl Shortcut {
@@ -195,6 +216,17 @@ pub fn plan_batch_held(actions: &[Action], held: &mut Held) -> Planned {
                     Some(SystemAction::Volume(prev)) => *prev = (*prev + steps).clamp(-10, 10),
                     _ => system.push(SystemAction::Volume(steps)),
                 }
+            }
+            Action::Hotkey { ctrl, alt, shift, win, vk } => {
+                // con el selector abierto (Alt apretado) un atajo se mezclaría con Alt
+                if *alt_down || !hotkey_vk_allowed(vk) {
+                    continue;
+                }
+                let mods = [(ctrl, MOD_CTRL), (alt, MOD_ALT), (shift, MOD_SHIFT), (win, MOD_WIN)]
+                    .iter()
+                    .fold(0u8, |acc, &(on, bit)| if on { acc | bit } else { acc });
+                flush(&mut out, &mut pending_move);
+                out.push(InputEvent::Keys(Shortcut::Custom { mods, vk }));
             }
             Action::SwitcherOpen => {
                 if *alt_down || *left_down {
@@ -387,6 +419,25 @@ mod tests {
         assert!(!InputEvent::Switcher(SwitcherKey::Cancel).is_pointer());
         assert!(InputEvent::Switcher(SwitcherKey::Accept).is_pointer());
         assert!(InputEvent::Switcher(SwitcherKey::Open).is_pointer());
+    }
+
+    #[test]
+    fn atajo_propio_valida_la_tecla_y_no_se_mezcla_con_alt() {
+        let a: Vec<Action> =
+            serde_json::from_str(r#"[{"type":"hotkey","ctrl":true,"alt":false,"shift":true,"win":false,"vk":83}]"#).unwrap();
+        let mut held = Held::default();
+        let p = plan_batch_held(&a, &mut held);
+        assert_eq!(p.events, vec![InputEvent::Keys(Shortcut::Custom { mods: MOD_CTRL | MOD_SHIFT, vk: 0x53 })]);
+        // un botón del mouse (VK_LBUTTON) o un modificador suelto (VK_SHIFT) no se aceptan
+        for vk in [0x01, 0x10, 0x5B] {
+            let a = [Hotkey { ctrl: false, alt: false, shift: false, win: false, vk }];
+            assert!(plan_batch_held(&a, &mut Held::default()).events.is_empty());
+        }
+        // con el selector de ventanas abierto se descarta
+        let mut held = Held { left: false, alt: true };
+        assert!(plan_batch_held(&[Hotkey { ctrl: true, alt: false, shift: false, win: false, vk: 0x53 }], &mut held)
+            .events
+            .is_empty());
     }
 
     #[test]

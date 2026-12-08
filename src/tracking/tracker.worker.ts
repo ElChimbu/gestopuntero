@@ -10,12 +10,14 @@ import { computeFeatures, type HandFeatures } from "../engine/features";
 import { GestureEngine } from "../engine/gestureEngine";
 import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
 import { TimeOutGesture } from "../engine/timeOut";
+import { CustomPoseTracker, matchGesture, poseDescriptor, type CustomGesture } from "../engine/customPose";
+import { ruleLabel } from "./recorder";
 import { WindowSwitcher } from "../engine/switcher";
 import { AdminFace } from "./adminFace";
 import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
-import type { FromWorker, HandDebug, TimeOutInfo, ToWorker } from "./protocol";
+import type { FromWorker, CustomInfo, HandDebug, TimeOutInfo, ToWorker } from "./protocol";
 import { DetectorScheduler, Doze } from "./scheduler";
 import { cursorBusy, DeferredCalibration } from "./calibrationGate";
 
@@ -55,6 +57,9 @@ const engineBusy = () => cursorBusy(engine.currentState, engine.isButtonDown) ||
 let controlPref: ControlHandPref = "auto";
 let lastControl: Vec2 | null = null;
 const timeOut = new TimeOutGesture();
+/** gestos propios (Mis gestos) */
+let customGestures: CustomGesture[] = [];
+const customTracker = new CustomPoseTracker();
 /** «T» de tiempo fuera para pausar y reactivar */
 let timeOutOn = true;
 /** se pausó con la «T»: hay que seguir mirando (aunque la ventana esté oculta) para reactivar */
@@ -166,6 +171,7 @@ function emptyResult(actions: Action[]): FromWorker {
     frameStatus: "",
     metrics: null,
     timeOut: null,
+    custom: null,
     switcher: switcher.active,
     raw: null,
   };
@@ -329,6 +335,29 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   }
   calibGate.flush(engineBusy());
   const out = engine.updateFeatures(control, t);
+  // Gestos propios: la mano que controla, quieta en una postura grabada, dispara su atajo. Solo
+  // con el cursor libre (nada apretado ni otro gesto en curso).
+  let customInfo: CustomInfo | null = null;
+  if (customGestures.length) {
+    let match = -1;
+    let palm: { x: number; y: number; size: number } | null = null;
+    const free =
+      enabled && control && !holdingT && !switcher.active && !engine.isButtonDown && engine.currentState === "pointing";
+    if (free && control) {
+      const k = src[ci];
+      const d = poseDescriptor(res.landmarks[k], res.worldLandmarks?.[k] ?? null, aspect, control.handedness);
+      const th = { pinchClose: engine.config.pinchCloseRatio, triggerClose: engine.config.triggerCloseRatio };
+      if (d) match = matchGesture(customGestures, d, ruleLabel(control, th));
+      palm = { x: control.palmCenter.x, y: control.palmCenter.y, size: control.palmLength };
+    }
+    const cr = customTracker.update(match, palm, t);
+    customInfo = { holding: cr.holding, progress: cr.progress, fired: cr.fired };
+    if (cr.fired >= 0) {
+      const h = customGestures[cr.fired].hotkey;
+      out.actions.push({ type: "hotkey", ctrl: h.ctrl, alt: h.alt, shift: h.shift, win: h.win, vk: h.vk });
+      engine.blockAfterGesture();
+    }
+  }
   // Clic de la otra mano con el selector abierto: Windows ya eligió la ventana; soltamos Alt
   // después del clic (las acciones del motor van primero en el lote).
   if (switcher.active && out.actions.some((a) => a.type === "leftUp")) {
@@ -386,6 +415,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
         ? { pinch: control.pinchRatio, palm: control.palmLength, cx: control.palmCenter.x, cy: control.palmCenter.y }
         : null,
       timeOut: timeOutInfo,
+      custom: customInfo,
       switcher: switcher.active,
       raw,
     },
@@ -606,6 +636,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         }
       }
       if (c.controlHand) controlPref = c.controlHand;
+      if (c.customGestures) {
+        customGestures = c.customGestures;
+        customTracker.reset();
+      }
       if (c.adminOnly !== undefined || c.adminFace !== undefined) {
         const was = admin.gating;
         const prevFace = admin.template?.savedAt ?? null;

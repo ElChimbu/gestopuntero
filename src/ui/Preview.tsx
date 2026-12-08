@@ -231,6 +231,18 @@ export function Preview({ s }: Props) {
             ))}
           </ul>
         )}
+        {s.customRecording && (
+          <div className="preview-badge">
+            {s.customRecording.phase === "prep"
+              ? `Mis gestos: acomodá la mano en «${s.customRecording.pose.title}»…`
+              : `Mis gestos: grabando «${s.customRecording.pose.title}» ${Math.round(s.customRecording.progress * 100)} %`}
+          </div>
+        )}
+        {s.enabled && s.customHolding && (
+          <div className="preview-badge right">
+            {`«${s.customHolding.name}» ${Math.round(s.customHolding.progress * 100)} %`}
+          </div>
+        )}
         {s.timeOutProgress > 0 && (
           <div className="preview-badge">
             {`Tiempo fuera: sostené la «T»… ${Math.round(s.timeOutProgress * 100)} % (${s.enabled ? "pausa" : "reactiva"})`}

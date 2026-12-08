@@ -42,6 +42,37 @@ describe("imán de teclas", () => {
     expect(s.apply({ x: 0.385, y: 0.75 }, KB, 16 / 9)).toEqual(centerOf(2)); // vuelve apenas: sigue en la 2
   });
 
+  it("imán universal: con la mano lenta engancha al centro del botón; pasando rápido, no", () => {
+    type Move = Extract<Action, { type: "move" }>;
+    const sweep = (step: number, uiMagnet: KeyMagnet | null): Move[] => {
+      const engine = new GestureEngine({ uiMagnet, clickMode: "pinch" }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
+      const log: Action[] = [...engine.setEnabled(true)];
+      let t = 1000;
+      for (let i = 0; i < 8; i++) log.push(...engine.update(synthHand({ x: 0.45, y: 0.5, pinch: 1.2 }), (t += 70)).actions);
+      for (let x = 0.45; x <= 0.55; x += step) {
+        log.push(...engine.update(synthHand({ x, y: 0.5, pinch: 1.2 }), (t += 70)).actions);
+      }
+      return log.filter((a): a is Move => a.type === "move");
+    };
+    // un botón justo en medio del recorrido libre
+    const free = sweep(0.002, null);
+    const mid = free[Math.floor(free.length / 2)];
+    const btn = { x: mid.x - 0.02, y: mid.y - 0.015, w: 0.04, h: 0.03 };
+    const magnet: KeyMagnet = { area: { x: btn.x - 0.015, y: btn.y - 0.02, w: btn.w + 0.03, h: btn.h + 0.04 }, keys: [btn] };
+    const isCenter = (m: Move) => Math.abs(m.x - mid.x) < 1e-9 && Math.abs(m.y - mid.y) < 1e-9;
+    const inArea = (m: Move) =>
+      m.x >= magnet.area.x && m.x <= magnet.area.x + magnet.area.w && m.y >= magnet.area.y && m.y <= magnet.area.y + magnet.area.h;
+
+    // lenta: entra al área y queda en el centro (el motor no repite un movimiento al mismo punto)
+    const slow = sweep(0.002, magnet).filter(inArea);
+    expect(slow.length).toBeGreaterThan(0);
+    for (const m of slow) expect(isCenter(m)).toBe(true);
+    // rápida: cruza el área sin engancharse
+    const fast = sweep(0.03, magnet).filter(inArea);
+    expect(fast.length).toBeGreaterThan(0);
+    expect(fast.some(isCenter)).toBe(false);
+  });
+
   it("en el motor: con el teclado abierto los movimientos van a centros de tecla y el clic también", () => {
     const engine = new GestureEngine(
       { keyMagnet: KB, clickMode: "pinch" },

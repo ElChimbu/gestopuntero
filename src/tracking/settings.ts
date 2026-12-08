@@ -1,3 +1,6 @@
+import type { PointerMode } from "../engine/types";
+import type { CustomGesture } from "../engine/customPose";
+import { sanitizeCustomGestures } from "./customGestures";
 import { sanitizeProfiles, type AppProfile } from "./appProfiles";
 import { CLICK_MODES, type CalibrationRect, type ClickMode, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
@@ -36,6 +39,10 @@ export interface Settings {
   volumeKnob: boolean;
   /** abrir el teclado en pantalla al tocar un campo de texto (solo con el control activo) */
   keyboardAuto: boolean;
+  /** imán universal: el cursor se engancha a botones y enlaces cercanos con la mano lenta */
+  uiMagnet: boolean;
+  /** gestos propios grabados por el usuario, cada uno con su atajo (Mis gestos) */
+  customGestures: CustomGesture[];
   swipeTarget: SwipeTarget;
   /** clic por permanencia (dejar el cursor quieto) */
   dwellClick: boolean;
@@ -48,6 +55,8 @@ export interface Settings {
   /** solo el admin (reconocido por la cara) puede reactivar con la «T» */
   adminOnly: boolean;
   monitorMode: MonitorMode;
+  /** «absolute»: la mano señala el lugar; «relative»: modo apoyado, como un touchpad */
+  pointerMode: PointerMode;
   physicalPriority: boolean;
   hud: boolean;
   /** mini-cámara flotante: área calibrada y mano, visible aunque la ventana esté minimizada */
@@ -84,6 +93,8 @@ export const DEFAULT_SETTINGS: Settings = {
   windowSwitch: false,
   volumeKnob: false,
   keyboardAuto: true,
+  uiMagnet: true,
+  customGestures: [],
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,
@@ -92,6 +103,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeOut: true,
   adminOnly: false,
   monitorMode: "all",
+  pointerMode: "absolute",
   physicalPriority: true,
   hud: true,
   miniCam: false,
@@ -121,9 +133,15 @@ export function loadSettings(): Settings {
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
     const stored = JSON.parse(raw) as Partial<Settings>;
-    const s = { ...DEFAULT_SETTINGS, ...stored, appProfiles: sanitizeProfiles(stored.appProfiles) };
+    const s = {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      appProfiles: sanitizeProfiles(stored.appProfiles),
+      customGestures: sanitizeCustomGestures(stored.customGestures),
+    };
     // un modo de clic desconocido (config de otra versión) vuelve al de siempre
     if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
+    if (s.pointerMode !== "absolute" && s.pointerMode !== "relative") s.pointerMode = DEFAULT_SETTINGS.pointerMode;
     // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
     delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
     return s;

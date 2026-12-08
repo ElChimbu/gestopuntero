@@ -58,7 +58,9 @@ export type Action =
   /** suelta Alt: `accept` elige la ventana marcada; si no, Esc (cancela) y suelta Alt */
   | { type: "switcherClose"; accept: boolean }
   /** volumen general de Windows: pasos de 2 % (positivo sube) */
-  | { type: "volume"; steps: number };
+  | { type: "volume"; steps: number }
+  /** atajo de un gesto propio: modificadores + tecla virtual de Windows (Rust solo acepta las de la lista) */
+  | { type: "hotkey"; ctrl: boolean; alt: boolean; shift: boolean; win: boolean; vk: number };
 
 /** Qué cambia el gesto de deslizar: pestañas, escritorios virtuales o atrás/adelante. */
 export type SwipeTarget = "tabs" | "desktops" | "history";
@@ -180,7 +182,20 @@ export interface EngineConfig {
   volumeKnob: boolean;
   /** teclado en pantalla abierto: dentro de su área el cursor se engancha al centro de la tecla */
   keyMagnet: KeyMagnet | null;
+  /**
+   * imán universal: control tocable (botón, enlace…) cerca del cursor, que avisa Windows; con la
+   * mano lenta, dentro de `area` el cursor se engancha a su centro
+   */
+  uiMagnet: KeyMagnet | null;
+  /**
+   * «absolute»: la mano señala el lugar de la pantalla (área calibrada = pantalla).
+   * «relative» (modo apoyado, como un touchpad): el cursor se mueve con el desplazamiento de la
+   * mano; sacarla de la vista o abrirla entera es el embrague (el cursor queda donde está).
+   */
+  pointerMode: PointerMode;
 }
+
+export type PointerMode = "absolute" | "relative";
 
 /** Teclas del teclado en pantalla, en coordenadas del escritorio virtual (0..1). */
 export interface KeyMagnet {
@@ -226,6 +241,8 @@ export const DEFAULT_CONFIG: EngineConfig = {
   windowSwitch: false,
   volumeKnob: false,
   keyMagnet: null,
+  uiMagnet: null,
+  pointerMode: "absolute",
 };
 
 export const DEFAULT_CALIBRATION: CalibrationRect = {

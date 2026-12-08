@@ -58,6 +58,8 @@ pub enum Action {
     SwitcherClose { accept: bool },
     /// volumen general de Windows: pasos de 2 % (positivo sube)
     Volume { steps: i32 },
+    /// atajo de un gesto propio: modificadores + una tecla virtual de Windows (solo las permitidas)
+    Hotkey { ctrl: bool, alt: bool, shift: bool, win: bool, vk: u16 },
 }
 
 /// Teclas de edición del teclado en pantalla (las letras van como texto Unicode).

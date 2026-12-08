@@ -44,6 +44,10 @@ const MOVE_EPSILON = 1e-4;
 const OFFSET_ABSORB_DISTANCE = 0.05;
 /** velocidad (altos de pantalla/s) por debajo de la cual la mano se considera quieta */
 const SETTLE_STILL_SPEED = 0.08;
+/** imán universal: engancha solo con la mano más lenta que esto (altos de pantalla por segundo) */
+export const UI_SNAP_SPEED = 0.5;
+/** y suelta (aunque siga cerca) si se mueve más rápido que esto: se está yendo */
+export const UI_RELEASE_SPEED = 0.9;
 const SETTLE_EXTRA_MS = 300;
 /** clic derecho: frames de confirmación (más que la pinza principal: es menos frecuente) */
 const RIGHT_CONFIRM_FRAMES = 3;
@@ -90,6 +94,12 @@ export class GestureEngine {
   private readonly swipe = new SwipeDetector();
   private readonly knob = new VolumeKnob();
   private readonly keySnap = new KeySnap();
+  private readonly uiSnap = new KeySnap();
+  /** modo apoyado: al volver la mano, reanclar el desfase para que el cursor no salte */
+  private relAnchor = true;
+  /** modo apoyado: mano abierta entera = embrague (cursor quieto, se puede reubicar la mano) */
+  private clutchCount = 0;
+  private clutching = false;
   private readonly dwell = new DwellClicker((a, b) => this.screenDist(a, b));
   private rightOpenCount = 0;
   private ratioHist: number[] = [];
@@ -198,6 +208,7 @@ export class GestureEngine {
     const layoutChanged =
       (partial.layout !== undefined && !sameLayout(partial.layout, this.cfg.layout)) ||
       (partial.monitorMode !== undefined && partial.monitorMode !== this.cfg.monitorMode);
+    const modeChanged = partial.pointerMode !== undefined && partial.pointerMode !== this.cfg.pointerMode;
     this.cfg = { ...this.cfg, ...partial };
     const f = smoothingToFilter(this.cfg.smoothing);
     this.filter.configure(f.minCutoff, f.beta);
@@ -205,12 +216,15 @@ export class GestureEngine {
       this.filter.reset();
       this.offset = { x: 0, y: 0 };
     }
+    // modo apoyado: el cursor sigue donde está (se reancla con el próximo cuadro)
+    if (layoutChanged || modeChanged) this.relAnchor = true;
   }
 
   setCalibration(rect: CalibrationRect | null): void {
     this.calib = rect ?? DEFAULT_CALIBRATION;
     this.filter.reset();
     this.offset = { x: 0, y: 0 };
+    this.relAnchor = true;
   }
 
   /** Activa o pausa el control. Al pausar devuelve la liberación del botón si estaba presionado. */
@@ -299,9 +313,16 @@ export class GestureEngine {
     const pointer = this.stablePointer(features, ratio);
     const unit = mapToUnit(pointer, this.calib);
     const tr = targetRect(this.cfg.layout, this.cfg.monitorMode);
-    const ux = Math.min(Math.max(unit.x, -0.05), 1.05);
-    const uy = Math.min(Math.max(unit.y, -0.05), 1.05);
+    // en modo apoyado la mano puede salir del área calibrada: el cursor sigue al desplazamiento
+    const lim = this.cfg.pointerMode === "relative" ? 1 : 0.05;
+    const ux = Math.min(Math.max(unit.x, -lim), 1 + lim);
+    const uy = Math.min(Math.max(unit.y, -lim), 1 + lim);
     const fp = this.filter.filter(tr.x + ux * tr.w, tr.y + uy * tr.h, tMs);
+    if (this.cfg.pointerMode === "relative" && this.relAnchor && this.cursor && this.state === "pointing") {
+      // la mano volvió (embrague): el cursor sigue desde donde quedó
+      this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      this.relAnchor = false;
+    }
 
     if (!this.armed) {
       // En modo pistola «neutra» es el gatillo cargado (pulgar levantado): con el pulgar apoyado
@@ -458,6 +479,20 @@ export class GestureEngine {
       if (!this.cursor) this.cursor = this.constrain(fp);
       return;
     }
+
+    // Modo apoyado: la mano abierta entera es el embrague (como levantar el mouse).
+    if (cfg.pointerMode === "relative") {
+      const flat = f.indexExtended && f.middleExtended && f.ringExtended && f.pinkyExtended;
+      this.clutchCount = flat ? this.clutchCount + 1 : 0;
+      if (this.clutchCount >= 2) {
+        this.clutching = true;
+        this.inertia = null;
+        this.closeCount = 0;
+        this.holdCursor(fp, t);
+        return;
+      }
+    }
+    this.clutching = false;
 
     this.emitInertia(actions, dt);
 
@@ -621,7 +656,7 @@ export class GestureEngine {
     if (settling && this.cursor) {
       // Cursor quieto mientras los dedos terminan de moverse y el filtro converge. Enganchado a
       // una tecla, el cursor no es donde apunta la mano: el desfase no se toca (no se acumula).
-      if (this.keySnap.key < 0) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      if (this.keySnap.key < 0 && this.uiSnap.key < 0) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
       this.record(t, this.cursor);
       return;
     }
@@ -629,11 +664,17 @@ export class GestureEngine {
     this.applyGain(fp, dt);
 
     // Teclado en pantalla abierto: dentro de su área, el cursor se engancha al centro de la tecla.
-    const target = this.keySnap.apply(
-      this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y }),
-      this.cfg.keyMagnet,
-      this.cfg.layout.aspect,
-    );
+    const free = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
+    let target = this.keySnap.apply(free, this.cfg.keyMagnet, this.cfg.layout.aspect);
+    // Imán universal: con la mano lenta, el cursor se engancha al centro del botón o enlace
+    // cercano. Cruzando la pantalla rápido no salta de control en control.
+    if (this.keySnap.key < 0) {
+      const slow = speed < (this.uiSnap.key >= 0 ? UI_RELEASE_SPEED : UI_SNAP_SPEED);
+      if (slow) target = this.uiSnap.apply(free, this.cfg.uiMagnet, this.cfg.layout.aspect);
+      else this.uiSnap.reset();
+    } else {
+      this.uiSnap.reset();
+    }
     this.emitMove(actions, target);
     this.record(t, target);
     if (restingTap && this.tap) this.tap.pos = target;
@@ -647,7 +688,7 @@ export class GestureEngine {
       this.dwell.disarm(this.cursor);
       return;
     }
-    if (!this.cfg.dwellClick || this.state !== "pointing" || tapBusy || !this.cursor) {
+    if (!this.cfg.dwellClick || this.state !== "pointing" || tapBusy || this.clutching || !this.cursor) {
       // Desarmado, no solo cortado: al terminar el otro gesto el cursor queda quieto y no tiene
       // que hacer clic solo; la permanencia vuelve a contar recién cuando el cursor se mueva.
       this.dwell.reset(this.cursor);
@@ -680,7 +721,8 @@ export class GestureEngine {
         let ox = this.offset.x - (1 - g) * (fp.x - prev.x);
         let oy = this.offset.y - (1 - g) * (fp.y - prev.y);
         const mag = Math.hypot(ox * this.cfg.layout.aspect, oy);
-        if (mag > PRECISION.maxOffset) {
+        // en modo apoyado el desfase es la posición del cursor: no tiene tope
+        if (mag > PRECISION.maxOffset && this.cfg.pointerMode !== "relative") {
           ox *= PRECISION.maxOffset / mag;
           oy *= PRECISION.maxOffset / mag;
         }
@@ -688,6 +730,8 @@ export class GestureEngine {
       }
     }
     if (!absorb && !this.cfg.precisionGain) return;
+    // en modo apoyado el desfase no se absorbe nunca (la mano no señala un lugar fijo)
+    if (this.cfg.pointerMode === "relative") return;
     if (this.offset.x !== 0 || this.offset.y !== 0) {
       const k = Math.exp((-moved * fast) / OFFSET_ABSORB_DISTANCE);
       this.offset = { x: this.offset.x * k, y: this.offset.y * k };
@@ -939,6 +983,9 @@ export class GestureEngine {
     this.accX = this.accY = this.velX = this.velY = 0;
     this.inertia = null;
     this.offset = { x: 0, y: 0 };
+    this.relAnchor = true;
+    this.clutchCount = 0;
+    this.clutching = false;
     this.prevFiltered = null;
     this.pressFiltered = null;
     this.history = [];

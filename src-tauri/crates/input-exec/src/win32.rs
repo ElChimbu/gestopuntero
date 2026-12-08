@@ -9,6 +9,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 
+use crate::plan::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
 use crate::{InputEvent, Injector, Shortcut, SwitcherKey};
 
 /// Inyector de Windows. Coordenadas absolutas 0..65535 sobre el ESCRITORIO VIRTUAL
@@ -30,7 +31,9 @@ fn mouse(dx: i32, dy: i32, data: i32, flags: u32) -> INPUT {
 
 fn key(vk: u16, up: bool) -> INPUT {
     // Las flechas y la tecla Windows son teclas extendidas.
-    let ext = matches!(vk, VK_LEFT | VK_RIGHT | VK_LWIN | VK_BROWSER_BACK | VK_BROWSER_FORWARD);
+    // (también navegación, Insert/Supr y multimedia, para los atajos de gestos propios)
+    let ext = matches!(vk, VK_LEFT | VK_RIGHT | VK_LWIN | VK_BROWSER_BACK | VK_BROWSER_FORWARD)
+        || matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0xAD..=0xB3);
     let flags = if up { KEYEVENTF_KEYUP } else { 0 } | if ext { KEYEVENTF_EXTENDEDKEY } else { 0 };
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -140,6 +143,15 @@ impl Injector for SendInputInjector {
                     Shortcut::PrevDesktop => chord(&mut inputs, &[VK_CONTROL, VK_LWIN], VK_LEFT),
                     Shortcut::Back => chord(&mut inputs, &[], VK_BROWSER_BACK),
                     Shortcut::Forward => chord(&mut inputs, &[], VK_BROWSER_FORWARD),
+                    Shortcut::Custom { mods, vk } => {
+                        let mut m: Vec<u16> = Vec::with_capacity(4);
+                        for (bit, k) in [(MOD_CTRL, VK_CONTROL), (MOD_ALT, VK_MENU), (MOD_SHIFT, VK_SHIFT), (MOD_WIN, VK_LWIN)] {
+                            if mods & bit != 0 {
+                                m.push(k);
+                            }
+                        }
+                        chord(&mut inputs, &m, vk)
+                    }
                 },
                 // Alt queda apretado entre Open y Accept/Cancel (el ejecutor lleva la cuenta).
                 InputEvent::Switcher(k) => match k {

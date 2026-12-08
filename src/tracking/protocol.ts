@@ -1,3 +1,4 @@
+import type { CustomGesture } from "../engine/customPose";
 import type {
   Action,
   CalibrationRect,
@@ -22,6 +23,15 @@ export interface TrackerConfig {
   adminOnly: boolean;
   /** plantilla numérica de la cara del admin (sin imagen) */
   adminFace: FaceTemplate | null;
+  /** gestos propios (plantillas numéricas de la forma de la mano, sin imagen) */
+  customGestures: CustomGesture[];
+}
+
+/** gesto propio en curso: índices en `customGestures` (−1 = ninguno) */
+export interface CustomInfo {
+  holding: number;
+  progress: number;
+  fired: number;
 }
 
 /** «T» de tiempo fuera (null = apagada) */
@@ -90,6 +100,8 @@ export interface FrameResult {
   metrics: HandMetrics | null;
   /** «T» de tiempo fuera */
   timeOut: TimeOutInfo | null;
+  /** gestos propios (null = no hay o no se evaluaron) */
+  custom: CustomInfo | null;
   /** selector de ventanas (🤙) abierto: Alt apretado */
   switcher: boolean;
   /** puntos crudos de la mano que controla, solo con el grabador de muestras activo */
