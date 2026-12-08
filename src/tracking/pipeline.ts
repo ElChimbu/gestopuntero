@@ -42,7 +42,18 @@ import {
 } from "./profiles";
 import { QUALITY_TEXT, QualityMonitor, type QualityIssue } from "./quality";
 import type { FromWorker, HandDebug, ToWorker, WorkerStats } from "./protocol";
-import { loadSettings, aspectMismatch, aspectName, saveSettings, type Settings, type StoredCalibration } from "./settings";
+import {
+  aspectMismatch,
+  aspectName,
+  clearAdminFace,
+  loadAdminFace,
+  loadSettings,
+  saveAdminFace,
+  saveSettings,
+  type Settings,
+  type StoredCalibration,
+} from "./settings";
+import type { FaceTemplate } from "../engine/faceId";
 import { Store } from "./store";
 import { pinchThresholds, wantsTwoHands, workerConfig } from "./workerConfig";
 
@@ -83,6 +94,13 @@ export interface PipelineState {
   frameProgress: number;
   /** mano fija: estado y avance del reclamo (null = apagada o en pausa) */
   handLock: { state: "waiting" | "locked"; progress: number } | null;
+  /** fecha de la cara del admin guardada (null = no hay) */
+  adminFaceAt: number | null;
+  /** último parecido medido con el admin al reclamar (para ajustar el umbral) */
+  adminScore: number | null;
+  /** registro de la cara en curso */
+  faceEnroll: { progress: number; message: string | null } | null;
+  faceEnrollError: string | null;
   dozing: boolean;
   twoMode: boolean;
   audio: "off" | "on" | "error";
@@ -147,6 +165,9 @@ export const live = {
 class Pipeline {
   readonly store: Store<PipelineState>;
   private settings: Settings = loadSettings();
+  /** plantilla numérica de la cara del admin (sin imagen), guardada en este equipo */
+  private adminFace: FaceTemplate | null = loadAdminFace();
+  private lastDeniedHud = -Infinity;
   private worker: Worker | null = null;
   private readonly camera = new Camera({
     send: (msg, transfer) => this.send(msg, transfer),
@@ -203,6 +224,10 @@ class Pipeline {
       hands: 0,
       frameProgress: 0,
       handLock: null,
+      adminFaceAt: this.adminFace?.savedAt ?? null,
+      adminScore: null,
+      faceEnroll: null,
+      faceEnrollError: null,
       dozing: false,
       twoMode: false,
       audio: "off",
@@ -302,6 +327,7 @@ class Pipeline {
       type: "init",
       wasmBase: new URL("mediapipe/wasm", base).href,
       modelUrl: new URL("mediapipe/hand_landmarker.task", base).href,
+      faceModelUrl: new URL("mediapipe/face_landmarker.task", base).href,
       // GPU primero (WebGL en el worker); CPU como respaldo. `?delegate=CPU` fuerza la CPU.
       delegates:
         new URLSearchParams(window.location.search).get("delegate")?.toUpperCase() === "CPU"
@@ -535,7 +561,48 @@ class Pipeline {
     const eff = applyAppProfile(this.settings, this.currentAppProfile());
     // En la práctica la permanencia contaría como un chasquido: se apaga mientras dura.
     if (this.practiceSession) eff.dwellClick = false;
-    this.send(workerConfig(eff, this.layout));
+    const msg = workerConfig(eff, this.layout);
+    msg.config.adminFace = this.adminFace;
+    this.send(msg);
+  }
+
+  // ─────────────────────────── admin (cara) ───────────────────────────
+
+  /** Registrar la cara del admin: el worker junta muestras con la cámara y devuelve la plantilla. */
+  startFaceEnroll() {
+    if (this.store.get().model !== "ready") return;
+    this.store.set({ faceEnroll: { progress: 0, message: "Mirá a la cámara…" }, faceEnrollError: null });
+    this.send({ type: "faceEnroll", on: true });
+  }
+
+  cancelFaceEnroll() {
+    this.store.set({ faceEnroll: null });
+    this.send({ type: "faceEnroll", on: false });
+  }
+
+  /** Borra la plantilla guardada y apaga «solo el admin». */
+  deleteAdminFace() {
+    clearAdminFace();
+    this.adminFace = null;
+    this.store.set({ adminFaceAt: null, adminScore: null });
+    if (this.settings.adminOnly) this.setSetting("adminOnly", false);
+    else this.pushConfig();
+    void native.logDiagnostic("admin: cara borrada");
+  }
+
+  private onFaceEnroll(msg: Extract<FromWorker, { type: "faceEnroll" }>) {
+    if (msg.template) {
+      saveAdminFace(msg.template);
+      this.adminFace = msg.template;
+      this.store.set({ faceEnroll: null, faceEnrollError: null, adminFaceAt: msg.template.savedAt });
+      this.pushConfig();
+      void native.hudMessage("Cara registrada como admin");
+      void native.logDiagnostic("admin: cara registrada");
+    } else if (msg.failed) {
+      this.store.set({ faceEnroll: null, faceEnrollError: msg.failed });
+    } else if (this.store.get().faceEnroll) {
+      this.store.set({ faceEnroll: { progress: Math.round(msg.progress * 20) / 20, message: msg.message } });
+    }
   }
 
   // ─────────────────────────── perfiles por aplicación ───────────────────────────
@@ -760,6 +827,9 @@ class Pipeline {
       case "result":
         this.onResult(msg.actions, msg);
         break;
+      case "faceEnroll":
+        this.onFaceEnroll(msg);
+        break;
       case "stats":
         this.onStats(msg);
         break;
@@ -820,6 +890,12 @@ class Pipeline {
       frameProgress: Math.round(r.frameProgress * 10) / 10,
       handLock: r.lock ? { state: r.lock.state, progress: Math.round(r.lock.progress * 10) / 10 } : null,
     });
+    if (r.lock?.faceScore != null && r.lock.faceScore !== this.store.get().adminScore)
+      this.store.set({ adminScore: r.lock.faceScore });
+    if (r.lock?.event === "denied" && t - this.lastDeniedHud > 4000) {
+      this.lastDeniedHud = t;
+      void native.hudMessage("No te reconozco como admin: solo el admin puede tomar el control", "warn");
+    }
     if (r.lock?.event === "claimed") void native.hudMessage("Mano fija: tenés el control");
     if (r.lock?.event === "lost") void native.hudMessage("Se soltó la mano fija: mostrá la palma 1 s para retomar", "warn");
     const m = r.metrics;

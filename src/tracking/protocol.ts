@@ -6,6 +6,7 @@ import type {
   Handedness,
   Vec2,
 } from "../engine/types";
+import type { FaceTemplate } from "../engine/faceId";
 import type { HandLockState } from "../engine/handLock";
 import type { TwoHandConfig, TwoHandEvent } from "../engine/twoHands";
 
@@ -17,6 +18,10 @@ export interface TrackerConfig {
   controlHand: ControlHand;
   /** mano fija: solo controla la mano que se reclamó con la palma abierta */
   handLock: boolean;
+  /** con la mano fija, solo el admin (reconocido por la cara) puede tomar el control */
+  adminOnly: boolean;
+  /** plantilla numérica de la cara del admin (sin imagen) */
+  adminFace: FaceTemplate | null;
 }
 
 /** estado de la mano fija (null = apagada o en pausa) */
@@ -24,12 +29,24 @@ export interface HandLockInfo {
   state: HandLockState;
   /** avance del reclamo (0..1) */
   progress: number;
-  event: "claimed" | "lost" | null;
+  event: "claimed" | "lost" | "denied" | null;
+  /** último parecido con el admin medido en un reclamo (null = sin medir) */
+  faceScore: number | null;
 }
 
 /** Mensajes del hilo principal al worker de seguimiento. */
 export type ToWorker =
-  | { type: "init"; wasmBase: string; modelUrl: string; delegates: ("GPU" | "CPU")[]; numHands: number }
+  | {
+      type: "init";
+      wasmBase: string;
+      modelUrl: string;
+      /** modelo de caras: se carga solo al usar el reconocimiento del admin */
+      faceModelUrl: string;
+      delegates: ("GPU" | "CPU")[];
+      numHands: number;
+    }
+  /** empezar (o cancelar) el registro de la cara del admin */
+  | { type: "faceEnroll"; on: boolean }
   | { type: "stream"; readable: ReadableStream<VideoFrame> }
   | { type: "track"; track: MediaStreamTrack }
   | { type: "bitmap"; bitmap: ImageBitmap }
@@ -115,5 +132,7 @@ export type FromWorker =
   | { type: "needBitmaps" }
   /** aviso para el usuario (recuperaciones automáticas) */
   | { type: "notice"; text: string; tone: "info" | "warn" }
+  /** avance del registro de la cara; con `template` terminó bien, con `failed` se cortó */
+  | { type: "faceEnroll"; progress: number; message: string | null; template: FaceTemplate | null; failed: string | null }
   | FrameResult
   | WorkerStats;

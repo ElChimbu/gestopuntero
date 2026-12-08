@@ -32,9 +32,18 @@ export interface HandLockResult {
   progress: number;
   /** hay manos a la vista que no son la fija */
   intruder: boolean;
-  /** cambio de estado en este cuadro */
-  event: "claimed" | "lost" | null;
+  /** cambio de estado en este cuadro («denied»: el portero rechazó el reclamo) */
+  event: "claimed" | "lost" | "denied" | null;
 }
+
+/**
+ * Portero opcional del reclamo (reconocimiento del admin). Se consulta en cada cuadro del reclamo
+ * con la mano candidata; `claimId` cambia cada vez que el reclamo vuelve a empezar.
+ */
+export type ClaimGate = (index: number, progress: number, claimId: number, t: number) => "ok" | "no" | "pending";
+
+/** después de un rechazo, nadie puede reclamar durante este tiempo */
+export const DENY_MS = 1500;
 
 /** tiempo con la palma abierta y quieta para tomar el control */
 export const CLAIM_MS = 1000;
@@ -59,6 +68,8 @@ export class HandLock {
   private pos: Vec2 | null = null;
   private size = 0;
   private lastSeen = -Infinity;
+  private claimId = 0;
+  private deniedUntil = -Infinity;
 
   reset(): void {
     this.state = "waiting";
@@ -66,10 +77,11 @@ export class HandLock {
     this.pos = null;
     this.size = 0;
     this.lastSeen = -Infinity;
+    this.deniedUntil = -Infinity;
   }
 
-  update(hands: readonly LockCandidate[], pref: ControlHandPref, t: number): HandLockResult {
-    return this.state === "locked" ? this.follow(hands, t) : this.claim(hands, pref, t);
+  update(hands: readonly LockCandidate[], pref: ControlHandPref, t: number, gate?: ClaimGate): HandLockResult {
+    return this.state === "locked" ? this.follow(hands, t) : this.claim(hands, pref, t, gate);
   }
 
   private clearClaim(): void {
@@ -78,7 +90,11 @@ export class HandLock {
     this.claimLast = null;
   }
 
-  private claim(hands: readonly LockCandidate[], pref: ControlHandPref, t: number): HandLockResult {
+  private claim(hands: readonly LockCandidate[], pref: ControlHandPref, t: number, gate?: ClaimGate): HandLockResult {
+    if (t < this.deniedUntil) {
+      this.clearClaim();
+      return { index: -1, state: "waiting", progress: 0, intruder: hands.length > 0, event: null };
+    }
     // la que se venía midiendo (si sigue abierta y cerca) o la abierta más grande
     let pick = -1;
     let best = Infinity;
@@ -95,7 +111,7 @@ export class HandLock {
     if (pick < 0 && this.claimLast) {
       // la que se medía se cerró o se fue: probar de nuevo con cualquiera
       this.clearClaim();
-      return this.claim(hands, pref, t);
+      return this.claim(hands, pref, t, gate);
     }
     if (pick < 0) {
       this.clearClaim();
@@ -106,10 +122,18 @@ export class HandLock {
     if (this.claimAt === null || !this.claimFrom || dist(h.anchor, this.claimFrom) > CLAIM_STILL) {
       this.claimAt = t;
       this.claimFrom = h.anchor;
+      this.claimId++;
     }
     this.claimLast = h.anchor;
     const progress = Math.min(1, (t - this.claimAt) / CLAIM_MS);
-    if (progress < 1) return { index: -1, state: "waiting", progress, intruder: hands.length > 1, event: null };
+    const verdict = gate ? gate(pick, progress, this.claimId, t) : "ok";
+    if (verdict === "no") {
+      this.clearClaim();
+      this.deniedUntil = t + DENY_MS;
+      return { index: -1, state: "waiting", progress: 0, intruder: hands.length > 0, event: "denied" };
+    }
+    if (progress < 1 || verdict === "pending")
+      return { index: -1, state: "waiting", progress, intruder: hands.length > 1, event: null };
 
     this.state = "locked";
     this.clearClaim();

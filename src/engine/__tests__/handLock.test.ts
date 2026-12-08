@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAIM_MS, HandLock, LOST_MS, type LockCandidate } from "../handLock";
+import { CLAIM_MS, DENY_MS, HandLock, LOST_MS, type LockCandidate } from "../handLock";
 
 const FRAME = 70; // 14 fps, la PC objetivo
 
@@ -100,6 +100,51 @@ describe("mano fija", () => {
     const lock = new HandLock();
     for (let t = 0; t <= 2 * CLAIM_MS; t += FRAME) lock.update([hand(0.5, 0.5, { handedness: "Left" })], "Right", t);
     expect(lock.state).toBe("waiting");
+  });
+
+  it("con portero, el reclamo espera su respuesta y solo el aceptado toma el control", () => {
+    const lock = new HandLock();
+    let answer: "ok" | "no" | "pending" = "pending";
+    const seen: number[] = [];
+    const gate = (_i: number, _p: number, id: number) => {
+      seen.push(id);
+      return answer;
+    };
+    for (let t = 0; t <= 2 * CLAIM_MS; t += FRAME) lock.update([hand(0.5, 0.5)], "auto", t, gate);
+    expect(lock.state).toBe("waiting");
+    answer = "ok";
+    const r = lock.update([hand(0.5, 0.5)], "auto", 2 * CLAIM_MS + FRAME, gate);
+    expect(r.event).toBe("claimed");
+    expect(new Set(seen).size).toBe(1); // un solo reclamo, sin reinicios
+  });
+
+  it("si el portero rechaza, avisa una vez y nadie puede reclamar por un rato", () => {
+    const lock = new HandLock();
+    let calls = 0;
+    const gate = () => {
+      calls++;
+      return "no" as const;
+    };
+    const events: string[] = [];
+    for (let t = 0; t < DENY_MS; t += FRAME) {
+      const r = lock.update([hand(0.5, 0.5)], "auto", t, gate);
+      if (r.event) events.push(r.event);
+    }
+    expect(events).toEqual(["denied"]);
+    expect(calls).toBe(1); // durante la espera no se vuelve a consultar
+    expect(lock.state).toBe("waiting");
+  });
+
+  it("al reiniciar el reclamo el portero recibe otro número de reclamo", () => {
+    const lock = new HandLock();
+    const ids = new Set<number>();
+    const gate = (_i: number, _p: number, id: number) => {
+      ids.add(id);
+      return "pending" as const;
+    };
+    lock.update([hand(0.3, 0.5)], "auto", 0, gate);
+    lock.update([hand(0.5, 0.5)], "auto", FRAME, gate); // se movió: reclamo nuevo
+    expect(ids.size).toBe(2);
   });
 
   it("reset vuelve a pedir el reclamo", () => {

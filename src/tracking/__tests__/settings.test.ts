@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { aspectMismatch, aspectName, DEFAULT_SETTINGS, loadSettings } from "../settings";
+import {
+  aspectMismatch,
+  aspectName,
+  clearAdminFace,
+  DEFAULT_SETTINGS,
+  loadAdminFace,
+  loadSettings,
+  saveAdminFace,
+} from "../settings";
+import { SIGNATURE_DIMS } from "../../engine/faceId";
 import { DEFAULT_CONFIG } from "../../engine/types";
 
 const cal = (aspect?: number) => ({ rect: { left: 0.3, top: 0.3, right: 0.7, bottom: 0.7 }, savedAt: 0, cameraLabel: "c", aspect });
@@ -46,6 +55,42 @@ describe("deslizar con dos dedos: apagado por defecto", () => {
   });
 });
 
+describe("cara del admin guardada", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const store = (data: Record<string, string>) =>
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => data[k] ?? null,
+      setItem: (k: string, v: string) => void (data[k] = v),
+      removeItem: (k: string) => void delete data[k],
+    });
+  const good = {
+    v: 1,
+    mean: new Array(SIGNATURE_DIMS).fill(1),
+    std: new Array(SIGNATURE_DIMS).fill(0.02),
+    samples: 30,
+    savedAt: 5,
+  } as const;
+
+  it("se guarda, se lee y se borra", () => {
+    const data: Record<string, string> = {};
+    store(data);
+    expect(loadAdminFace()).toBeNull();
+    saveAdminFace({ ...good, mean: [...good.mean], std: [...good.std] });
+    expect(loadAdminFace()?.savedAt).toBe(5);
+    clearAdminFace();
+    expect(loadAdminFace()).toBeNull();
+  });
+
+  it("una plantilla rota o de otra versión no se usa (hay que volver a registrarse)", () => {
+    store({ "gp.admin.face.v1": "{no es json" });
+    expect(loadAdminFace()).toBeNull();
+    store({ "gp.admin.face.v1": JSON.stringify({ ...good, mean: good.mean.slice(3) }) });
+    expect(loadAdminFace()).toBeNull();
+    store({ "gp.admin.face.v1": JSON.stringify({ ...good, v: 2 }) });
+    expect(loadAdminFace()).toBeNull();
+  });
+});
+
 describe("mini-cámara y modo de clic en una configuración vieja", () => {
   afterEach(() => vi.unstubAllGlobals());
   const stored = (o: Record<string, unknown>) =>
@@ -60,12 +105,14 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
     delete old.miniCamHideInCapture;
     delete old.handLock;
     delete old.precisionGain;
+    delete old.adminOnly;
     stored(old);
     const s = loadSettings();
     expect(s.miniCam).toBe(false);
     expect(s.miniCamHideInCapture).toBe(false);
     expect(s.handLock).toBe(false);
     expect(s.precisionGain).toBe(false);
+    expect(s.adminOnly).toBe(false);
   });
 
   it("un modo de clic desconocido vuelve al de siempre", () => {

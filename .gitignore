@@ -7,6 +7,7 @@ src-tauri/gen/
 # Copiados por scripts/prepare-mediapipe.mjs desde node_modules
 public/mediapipe/wasm/
 public/mediapipe/hand_landmarker.task
+public/mediapipe/face_landmarker.task
 src-tauri/crates/input-exec/Cargo.lock
 # Binarios generados (npm run app:build)
 instalador/

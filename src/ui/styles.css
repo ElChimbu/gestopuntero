@@ -883,3 +883,17 @@ select {
 .drift.suggested {
   border-left-color: var(--warn);
 }
+
+/* banda de admin (cara) dentro de la tarjeta Dos manos */
+.admin-face {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border-radius: 10px;
+}
+
+.admin-face .btn {
+  align-self: flex-start;
+}

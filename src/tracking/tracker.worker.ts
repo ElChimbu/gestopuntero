@@ -10,6 +10,7 @@ import { computeFeatures, type HandFeatures } from "../engine/features";
 import { GestureEngine } from "../engine/gestureEngine";
 import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
 import { HandLock } from "../engine/handLock";
+import { AdminFace } from "./adminFace";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
 import type { FromWorker, HandDebug, HandLockInfo, ToWorker } from "./protocol";
@@ -52,6 +53,15 @@ let controlPref: ControlHandPref = "auto";
 let lastControl: Vec2 | null = null;
 const lock = new HandLock();
 let handLock = false;
+const admin = new AdminFace();
+let faceModelUrl: string | null = null;
+/** carga el modelo de caras recién cuando se va a usar */
+function syncAdminFace() {
+  if (!fileset || !currentDelegate) return;
+  if (admin.enrolling || (handLock && admin.gating)) {
+    void ensureModuleFactory().then(() => admin.ensure(fileset, faceModelUrl, currentDelegate));
+  }
+}
 /** gestos de dos manos activados (aparte de la mano fija) */
 let twoGestures = true;
 let visible = true;
@@ -207,6 +217,10 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   if (t <= lastTs) t = lastTs + 0.01;
   lastTs = t;
 
+  // Registro de la cara del admin (con la configuración a la vista, nunca en segundo plano).
+  const enrollUpdate = admin.enrollFrame(frame, t, aspect);
+  if (enrollUpdate) post({ type: "faceEnroll", ...enrollUpdate });
+
   const t0 = performance.now();
   const which = scheduler.pick(t) === "two" && lmTwo ? "two" : "one";
   const res = (which === "two" ? lmTwo! : lmOne).detectForVideo(frame, t);
@@ -232,14 +246,25 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   let ci: number;
   let lockInfo: HandLockInfo | null = null;
   if (enabled && handLock) {
+    // «Solo el admin»: la cara se mira únicamente mientras alguien sostiene la palma.
+    const gate = admin.gating
+      ? (i: number, progress: number, claimId: number, tt: number) =>
+          admin.gate(feats[i].indexMcp, progress, claimId, tt, frame, aspect)
+      : undefined;
     const lr = lock.update(
       feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp, size: f.palmLength, open: f.open })),
       controlPref,
       t,
+      gate,
     );
     ci = lr.index;
     if (lr.state === "locked" && lr.intruder) scheduler.boost(t);
-    lockInfo = { state: lr.state, progress: lr.progress, event: lr.event };
+    lockInfo = {
+      state: lr.state,
+      progress: lr.progress,
+      event: lr.event,
+      faceScore: admin.gating ? admin.lastScore : null,
+    };
   } else {
     ci = chooseControlHand(
       feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
@@ -364,6 +389,7 @@ async function recreateLandmarker() {
   }
   lmOne = null;
   lmTwo = null;
+  admin.close();
   emitRelease();
   await init(initArgs.wasmBase, initArgs.modelUrl, delegates, twoWanted ? 2 : 1);
   errorStreak = 0;
@@ -443,6 +469,7 @@ async function init(wasmBase: string, modelUrl: string, delegates: ("GPU" | "CPU
         lmOne = await createLandmarker(1, delegate, modelUrl);
         currentDelegate = delegate;
         await syncTwoHandLandmarker();
+        syncAdminFace();
         post({ type: "ready", delegate });
         return;
       } catch (e) {
@@ -459,7 +486,16 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
   switch (msg.type) {
     case "init":
+      faceModelUrl = msg.faceModelUrl;
       void init(msg.wasmBase, msg.modelUrl, msg.delegates, msg.numHands);
+      break;
+    case "faceEnroll":
+      if (msg.on) {
+        admin.startEnroll();
+        syncAdminFace();
+      } else {
+        admin.cancelEnroll();
+      }
       break;
     case "stream":
       stopStream();
@@ -502,6 +538,17 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         }
       }
       if (c.controlHand) controlPref = c.controlHand;
+      if (c.adminOnly !== undefined || c.adminFace !== undefined) {
+        const was = admin.gating;
+        const prevFace = admin.template?.savedAt ?? null;
+        if (c.adminOnly !== undefined) admin.adminOnly = c.adminOnly;
+        if (c.adminFace !== undefined) admin.template = c.adminFace;
+        const faceChanged = (admin.template?.savedAt ?? null) !== prevFace;
+        // al pasar a «solo el admin» (o cambiar la cara), quien tenga el control tiene que reclamarlo de nuevo
+        if (admin.gating !== was || (admin.gating && faceChanged)) lock.reset();
+        if (!admin.gating && !admin.enrolling) admin.close();
+      }
+      syncAdminFace();
       break;
     }
     case "calibration":

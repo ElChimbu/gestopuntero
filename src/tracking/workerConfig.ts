@@ -45,6 +45,7 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
       twoHand: { clap: st.clap, frame: st.frame, clapAudio: st.clapMic, zoom: st.zoom },
       controlHand: st.controlHand,
       handLock: st.handLock,
+      adminOnly: st.adminOnly,
     },
   };
 }

@@ -5,6 +5,7 @@ import type { Settings } from "../tracking/settings";
 import type { PrecisionResult } from "../tracking/practice";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
 import { appName, type AppProfile } from "../tracking/appProfiles";
+import { MATCH_MAX } from "../engine/faceId";
 import { Preview } from "./Preview";
 
 function useStore(): PipelineState {
@@ -41,6 +42,68 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
 }
 
 /** Resultado de la prueba de precisión, con una lectura de qué es lo que falla. */
+/** Banda de admin: registrar la cara, «solo el admin toma el control», parecido medido y borrar. */
+function AdminFacePanel({ s }: { s: PipelineState }) {
+  const enroll = s.faceEnroll;
+  if (enroll) {
+    return (
+      <div className="admin-face">
+        <strong>Registrando tu cara…</strong>
+        <p className="muted small">
+          {enroll.message ?? "Mirá a la cámara y mové apenas la cabeza a los costados."}
+        </p>
+        <div className="practice-bar">
+          <div style={{ width: `${Math.round(enroll.progress * 100)}%` }} />
+        </div>
+        <button className="btn btn-ghost small" onClick={() => pipeline.cancelFaceEnroll()}>
+          Cancelar
+        </button>
+      </div>
+    );
+  }
+  const registered = s.adminFaceAt !== null;
+  return (
+    <div className="admin-face">
+      {registered ? (
+        <>
+          <Toggle k="adminOnly" s={s}>
+            Solo el admin: la mano fija la toma únicamente quien tiene tu cara (se mira la cara solo durante ese segundo)
+          </Toggle>
+          {s.settings.adminOnly && s.adminScore !== null && (
+            <p className="muted small">
+              Último parecido medido: {s.adminScore.toFixed(2)} (se acepta hasta {MATCH_MAX.toFixed(1)}; menos es más
+              parecido).
+            </p>
+          )}
+          <p className="muted small">
+            Cara registrada el {new Date(s.adminFaceAt!).toLocaleDateString("es-AR")}. Se guardan solo medidas
+            entre puntos de la cara, nunca una imagen, y no salen de esta PC.
+          </p>
+          <div className="row">
+            <button className="btn btn-ghost small" disabled={s.model !== "ready"} onClick={() => pipeline.startFaceEnroll()}>
+              Volver a registrar
+            </button>
+            <button className="btn btn-ghost small" onClick={() => pipeline.deleteAdminFace()}>
+              Borrar mi cara
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">
+            Para que solo vos puedas tomar el control, registrá tu cara como admin. Se guardan solo medidas entre puntos
+            de la cara (nunca una imagen) y no salen de esta PC.
+          </p>
+          <button className="btn small" disabled={s.model !== "ready"} onClick={() => pipeline.startFaceEnroll()}>
+            Registrar mi cara como admin
+          </button>
+        </>
+      )}
+      {s.faceEnrollError && <p className="warn small">{s.faceEnrollError}</p>}
+    </div>
+  );
+}
+
 function PrecisionResultView({
   r,
   clickMode,
@@ -792,6 +855,7 @@ export function App() {
                   : "Al activar el control, mostrá la palma abierta y quieta 1 s para tomarlo."}
               </p>
             )}
+            {st.handLock && <AdminFacePanel s={s} />}
             <p className="muted small">
               {st.clap || st.frame || st.zoom || st.handLock
                 ? `Se siguen hasta dos manos (${s.hands} a la vista).`

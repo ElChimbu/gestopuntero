@@ -1,6 +1,7 @@
 import { sanitizeProfiles, type AppProfile } from "./appProfiles";
 import { CLICK_MODES, type CalibrationRect, type ClickMode, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
+import { validTemplate, type FaceTemplate } from "../engine/faceId";
 
 // Persistencia local (localStorage del WebView, guardado en el perfil de la app).
 
@@ -38,6 +39,8 @@ export interface Settings {
   controlHand: ControlHand;
   /** mano fija: con varias personas a la vista, solo controla la que mostró la palma */
   handLock: boolean;
+  /** con la mano fija, solo el admin (reconocido por la cara) puede tomar el control */
+  adminOnly: boolean;
   monitorMode: MonitorMode;
   physicalPriority: boolean;
   hud: boolean;
@@ -78,6 +81,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRecalibrate: true,
   controlHand: "auto",
   handLock: false,
+  adminOnly: false,
   monitorMode: "all",
   physicalPriority: true,
   hud: true,
@@ -119,6 +123,34 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings): void {
   safeSet(KEY, JSON.stringify(s));
+}
+
+// ── cara del admin: solo números (distancias entre puntos de la cara), nunca una imagen ──
+
+const ADMIN_FACE_KEY = "gp.admin.face.v1";
+
+export function loadAdminFace(): FaceTemplate | null {
+  const raw = safeGet(ADMIN_FACE_KEY);
+  if (!raw) return null;
+  try {
+    const t: unknown = JSON.parse(raw);
+    // una plantilla de otra versión (otros puntos) no sirve: hay que volver a registrarse
+    return validTemplate(t) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdminFace(t: FaceTemplate): void {
+  safeSet(ADMIN_FACE_KEY, JSON.stringify(t));
+}
+
+export function clearAdminFace(): void {
+  try {
+    localStorage.removeItem(ADMIN_FACE_KEY);
+  } catch {
+    /* sin almacenamiento */
+  }
 }
 
 export interface StoredCalibration {
