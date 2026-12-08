@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GestoPuntero — teclado</title>
+    <style>
+      :root {
+        --bg: rgba(13, 18, 20, 0.92);
+        --key: rgba(255, 255, 255, 0.08);
+        --key-hover: rgba(45, 212, 191, 0.28);
+        --key-mod: rgba(255, 255, 255, 0.04);
+        --line: rgba(255, 255, 255, 0.14);
+        --text: #e7eef0;
+        --muted: #93a4aa;
+        --accent: #2dd4bf;
+        --press: #f472b6;
+      }
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body { font: 14px/1.2 "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: none; cursor: default; }
+      .panel {
+        box-sizing: border-box; height: 100%; display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 10px;
+        background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
+      }
+      header { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; }
+      #hint { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      header button {
+        flex: none; height: 30px; min-width: 44px; border: 0; border-radius: 8px; background: var(--key-mod);
+        color: var(--muted); font: inherit; font-size: 16px; cursor: pointer; padding: 0 12px;
+      }
+      header button:hover { background: var(--key-hover); color: var(--text); }
+      .rows { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+      .row { flex: 1; display: flex; gap: 6px; min-height: 0; }
+      .key {
+        flex: 1 1 0; min-width: 0; border: 1px solid transparent; border-radius: 10px; background: var(--key);
+        display: flex; align-items: center; justify-content: center; font-size: clamp(18px, 7vh, 42px);
+        transition: background 80ms, transform 80ms;
+      }
+      .key.mod { background: var(--key-mod); color: var(--muted); font-size: clamp(16px, 6vh, 36px); }
+      .key:hover { background: var(--key-hover); border-color: var(--accent); color: var(--text); }
+      .key.on { color: var(--accent); border-color: var(--accent); }
+      .key.lock { color: #0b1214; background: var(--accent); }
+      .key.flash { background: var(--press); color: #0b1214; transform: scale(0.96); }
+    </style>
+  </head>
+  <body>
+    <div class="panel">
+      <header>
+        <span id="hint">Teclado · apuntá a una tecla y hacé la pinza (o un clic)</span>
+        <button id="flip" title="Pasar el teclado arriba o abajo" aria-label="Pasar el teclado arriba o abajo">⇅</button>
+        <button id="close" title="Cerrar el teclado" aria-label="Cerrar el teclado">✕</button>
+      </header>
+      <div class="rows" id="rows"></div>
+    </div>
+    <script type="module" src="/src/keyboard/keyboard.ts"></script>
+  </body>
+</html>

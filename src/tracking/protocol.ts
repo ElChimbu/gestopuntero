@@ -7,7 +7,6 @@ import type {
   Vec2,
 } from "../engine/types";
 import type { FaceTemplate } from "../engine/faceId";
-import type { HandLockState } from "../engine/handLock";
 import type { RawHand } from "./recorder";
 import type { TwoHandConfig, TwoHandEvent } from "../engine/twoHands";
 
@@ -17,21 +16,21 @@ export interface TrackerConfig {
   engine: Partial<EngineConfig>;
   twoHand: Partial<TwoHandConfig>;
   controlHand: ControlHand;
-  /** mano fija: solo controla la mano que se reclamó con la palma abierta */
-  handLock: boolean;
-  /** con la mano fija, solo el admin (reconocido por la cara) puede tomar el control */
+  /** «T» de tiempo fuera: pausa y reactiva el control */
+  timeOut: boolean;
+  /** solo el admin (reconocido por la cara) puede reactivar con la «T» */
   adminOnly: boolean;
   /** plantilla numérica de la cara del admin (sin imagen) */
   adminFace: FaceTemplate | null;
 }
 
-/** estado de la mano fija (null = apagada o en pausa) */
-export interface HandLockInfo {
-  state: HandLockState;
-  /** avance del reclamo (0..1) */
+/** «T» de tiempo fuera (null = apagada) */
+export interface TimeOutInfo {
+  /** avance de la «T» sostenida (0..1) */
   progress: number;
-  event: "claimed" | "lost" | "denied" | null;
-  /** último parecido con el admin medido en un reclamo (null = sin medir) */
+  /** «toggle»: pausar o reactivar; «denied»: no es el admin */
+  event: "toggle" | "denied" | null;
+  /** último parecido con el admin medido al reactivar (null = sin medir) */
   faceScore: number | null;
 }
 
@@ -89,8 +88,10 @@ export interface FrameResult {
   frameStatus: string;
   /** medidas crudas de la mano que controla (perfiles, avisos de calidad, práctica) */
   metrics: HandMetrics | null;
-  /** mano fija */
-  lock: HandLockInfo | null;
+  /** «T» de tiempo fuera */
+  timeOut: TimeOutInfo | null;
+  /** selector de ventanas (🤙) abierto: Alt apretado */
+  switcher: boolean;
   /** puntos crudos de la mano que controla, solo con el grabador de muestras activo */
   raw: RawHand | null;
 }

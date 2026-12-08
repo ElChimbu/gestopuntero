@@ -49,6 +49,8 @@ export interface HandFeatures {
   vPose: boolean;
   /** «llamame» 🤙: pulgar y meñique estirados, índice, medio y anular cerrados (cambiar de ventana) */
   callPose: boolean;
+  /** meñique estirado e índice, medio y anular cerrados, con el pulgar afuera o adentro */
+  pinkyPose: boolean;
   /** «garra»: los cuatro dedos curvados a medias y separados del pulgar, como agarrando una perilla */
   clawPose: boolean;
   /**
@@ -189,15 +191,12 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     curl.pinky > 0.5 &&
     d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale > 0.6;
 
+  // Meñique estirado con índice, medio y anular cerrados, sea cual sea el pulgar: con el selector de
+  // ventanas abierto, el pulgar baja y sube («detonar») sin que se suelte la pose.
+  const pinkyPose = curl.pinky < 0.4 && curl.index > 0.5 && curl.middle > 0.5 && curl.ring > 0.45;
   // «Llamame» 🤙: tolerante como la «L» (el pulgar real se abre menos que en una foto), pero con
   // el índice bien cerrado para no confundirse con la pistola ni con apuntar.
-  const callPose =
-    curl.pinky < 0.4 &&
-    curl.index > 0.5 &&
-    curl.middle > 0.5 &&
-    curl.ring > 0.45 &&
-    thumbStraight &&
-    thumbReach > 0.7;
+  const callPose = pinkyPose && thumbStraight && thumbReach > 0.7;
 
   // «Garra» (perilla): dedos a medio cerrar, con las puntas lejos de la palma (no es un puño) y el
   // pulgar enfrentado pero sin tocar el índice (no es una pinza).
@@ -239,6 +238,7 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     lPose,
     vPose,
     callPose,
+    pinkyPose,
     clawPose,
     handRoll,
     indexDir,

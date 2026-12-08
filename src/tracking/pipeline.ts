@@ -8,7 +8,7 @@
 //   recovery.ts, profiles.ts, quality.ts, practice.ts (políticas puras)
 
 import { layoutFromPixels } from "../engine/screens";
-import type { Action, CalibrationRect, EngineState, ScreenLayout, Vec2 } from "../engine/types";
+import type { Action, CalibrationRect, EngineState, KeyMagnet, ScreenLayout, ScreenRect, Vec2 } from "../engine/types";
 import { DEFAULT_CALIBRATION, DEFAULT_CONFIG, SINGLE_SCREEN } from "../engine/types";
 import {
   evaluateSamples,
@@ -19,7 +19,17 @@ import {
   type RecorderView,
   type SampleSet,
 } from "./recorder";
-import { isTauri, native, type HotkeyOption, type HotkeyStatus, type HudMessage, type MonitorInfo } from "../native/bridge";
+import {
+  isTauri,
+  native,
+  type HotkeyOption,
+  type HotkeyStatus,
+  type HudMessage,
+  type KeyboardPlacement,
+  type MonitorInfo,
+} from "../native/bridge";
+import { magnetFromWindow } from "../engine/keyMagnet";
+import { AUTO_HIDE_MS, AutoKeyboard } from "./autoKeyboard";
 import {
   addProfile,
   appName,
@@ -91,6 +101,10 @@ export interface PipelineState {
   captureMode: CaptureMode | null;
   enabled: boolean;
   engineState: EngineState;
+  /** selector de ventanas (🤙) abierto */
+  switcherOpen: boolean;
+  /** teclado en pantalla abierto */
+  keyboardOpen: boolean;
   handVisible: boolean;
   fps: number;
   cameraFps: number;
@@ -101,8 +115,8 @@ export interface PipelineState {
   lastHud: (HudMessage & { at: number }) | null;
   hands: number;
   frameProgress: number;
-  /** mano fija: estado y avance del reclamo (null = apagada o en pausa) */
-  handLock: { state: "waiting" | "locked"; progress: number } | null;
+  /** avance de la «T» de tiempo fuera sostenida (0..1; 0 = no hay «T» en curso) */
+  timeOutProgress: number;
   /** fecha de la cara del admin guardada (null = no hay) */
   adminFaceAt: number | null;
   /** último parecido medido con el admin al reclamar (para ajustar el umbral) */
@@ -185,6 +199,14 @@ class Pipeline {
   private settings: Settings = loadSettings();
   /** plantilla numérica de la cara del admin (sin imagen), guardada en este equipo */
   private adminFace: FaceTemplate | null = loadAdminFace();
+  /** teclado en pantalla: dónde está la ventana (escritorio virtual) y sus teclas (fracciones) */
+  private kbRect: ScreenRect | null = null;
+  private kbKeys: ScreenRect[] = [];
+  private keyMagnet: KeyMagnet | null = null;
+  /** abrir el teclado solo al tocar un campo de texto */
+  private readonly autoKb = new AutoKeyboard();
+  private autoKbTimer: ReturnType<typeof setTimeout> | undefined;
+  private textFocusWatch = false;
   private lastDeniedHud = -Infinity;
   private recorder: RecorderSession | null = null;
   /** última grabación terminada (para guardarla), solo en memoria hasta que se guarde */
@@ -234,6 +256,8 @@ class Pipeline {
       captureMode: null,
       enabled: false,
       engineState: "paused",
+      switcherOpen: false,
+      keyboardOpen: false,
       handVisible: false,
       fps: 0,
       cameraFps: 0,
@@ -244,7 +268,7 @@ class Pipeline {
       lastHud: null,
       hands: 0,
       frameProgress: 0,
-      handLock: null,
+      timeOutProgress: 0,
       adminFaceAt: this.adminFace?.savedAt ?? null,
       adminScore: null,
       faceEnroll: null,
@@ -319,6 +343,13 @@ class Pipeline {
     await native.onAppQuitting(() => this.shutdown());
     await native.onMiniCamClosed(() => this.setSetting("miniCam", false));
     await native.onMiniCamToggle(() => this.setSetting("miniCam", !this.settings.miniCam));
+    await native.onKeyboardToggle(() => void this.toggleKeyboard());
+    await native.onTextFocus((editable) => this.onTextFocus(editable));
+    await native.onKeyboardPlacement((p) => this.onKeyboardPlacement(p));
+    await native.onKeyboardKeys((keys) => {
+      this.kbKeys = keys;
+      this.syncKeyMagnet();
+    });
     await native.onForegroundApp((app) => this.onForeground(app));
     void native.getForegroundApp().then((app) => app && this.onForeground(app)).catch(() => {});
     await native.onWindowVisibility((visible) => {
@@ -477,6 +508,17 @@ class Pipeline {
     await native.setControlEnabled(on); // Rust confirma con el evento control-state
   }
 
+  /**
+   * «T» de tiempo fuera: pausa o reactiva (Rust avisa en el indicador). En la práctica, la
+   * calibración o la grabación de muestras no hace nada: ahí el control está en pausa a propósito.
+   */
+  private onTimeOut() {
+    if (this.practiceSession || this.calib.active || this.recorder) return;
+    const on = !this.store.get().enabled;
+    void native.logDiagnostic(`tiempo fuera: ${on ? "reactivar" : "pausar"}`);
+    void this.setEnabled(on);
+  }
+
   toggle() {
     void this.setEnabled(!this.store.get().enabled);
   }
@@ -486,6 +528,7 @@ class Pipeline {
     // la grabación de muestras no mueve el mouse: activar el control la corta (lo grabado se descarta)
     if (on && this.recorder) this.stopRecording();
     this.store.set({ enabled: on });
+    this.syncTextFocusWatch();
     this.syncWorkerEnabled();
     void this.syncAudio();
     if (this.hiddenSession && on) this.hiddenSession.enabled = true;
@@ -501,6 +544,7 @@ class Pipeline {
     else if (key === "hud") void native.setHudEnabled(value as boolean);
     else if (key === "miniCam" || key === "miniCamHideInCapture") this.syncMiniCam();
     else if (key === "appProfiles") this.applyAppContext();
+    else if (key === "keyboardAuto") this.syncTextFocusWatch();
     else this.pushConfig();
     if (key === "clap" || key === "clapMic") void this.syncAudio();
   }
@@ -588,7 +632,76 @@ class Pipeline {
     if (this.practiceSession) eff.dwellClick = false;
     const msg = workerConfig(eff, this.layout);
     msg.config.adminFace = this.adminFace;
+    if (msg.config.engine) msg.config.engine.keyMagnet = this.keyMagnet;
     this.send(msg);
+  }
+
+  // ─────────────────────────── teclado en pantalla ───────────────────────────
+
+  /** Abre (en el monitor del cursor) o cierra el teclado en pantalla. */
+  async toggleKeyboard(on = !this.store.get().keyboardOpen) {
+    this.autoKb.manual();
+    this.onKeyboardPlacement(await native.keyboardShow(on));
+  }
+
+  /** El aviso de foco corre solo si sirve: opción prendida y control activo (no en práctica). */
+  private syncTextFocusWatch() {
+    const on = this.settings.keyboardAuto && this.store.get().enabled;
+    if (on === this.textFocusWatch) return;
+    this.textFocusWatch = on;
+    void native.setTextFocusWatch(on);
+    if (!on) clearTimeout(this.autoKbTimer);
+  }
+
+  /** El foco entró en otro elemento de otra app: abrir o cerrar el teclado si corresponde. */
+  private onTextFocus(editable: boolean) {
+    if (!this.textFocusWatch || this.practiceSession) return;
+    const open = this.store.get().keyboardOpen;
+    if (this.autoKb.onFocus(editable, open, performance.now()) === "open") {
+      void native.keyboardShowForField().then((p) => this.onKeyboardPlacement(p));
+    } else if (!editable) {
+      clearTimeout(this.autoKbTimer);
+      this.autoKbTimer = setTimeout(() => {
+        if (this.autoKb.tick(this.store.get().keyboardOpen, performance.now()) === "close") {
+          void native.keyboardShow(false).then((p) => this.onKeyboardPlacement(p));
+        }
+      }, AUTO_HIDE_MS + 20);
+    }
+  }
+
+  private onKeyboardPlacement(p: KeyboardPlacement) {
+    if (!p.rect) this.autoKb.closed();
+    const was = this.kbRect;
+    this.kbRect = p.rect;
+    if (p.rect && (!was || was.x !== p.rect.x || was.y !== p.rect.y)) {
+      // ventana nueva o movida: las teclas se vuelven a medir
+      this.kbKeys = [];
+      void native.keyboardRequestKeys();
+    }
+    if (!p.rect) this.kbKeys = [];
+    this.store.set({ keyboardOpen: p.rect !== null });
+    this.syncKeyMagnet();
+  }
+
+  private syncKeyMagnet() {
+    const m = magnetFromWindow(this.kbRect, this.kbKeys);
+    if (JSON.stringify(m) === JSON.stringify(this.keyMagnet)) return;
+    this.keyMagnet = m;
+    this.pushConfig();
+  }
+
+  /**
+   * Con el teclado abierto, deslizar la «V» edita en lugar de cambiar de pestaña: a la izquierda
+   * borra la palabra y a la derecha escribe un espacio. Devuelve las acciones que siguen a Rust.
+   */
+  private keyboardGestures(actions: Action[]): Action[] {
+    if (!this.kbRect || !actions.some((a) => a.type === "swipe")) return actions;
+    for (const a of actions) {
+      if (a.type !== "swipe") continue;
+      if (a.dir === "left") void native.keyboardKey("wordBackspace");
+      else void native.keyboardType(" ");
+    }
+    return actions.filter((a) => a.type !== "swipe");
   }
 
   // ─────────────────────────── admin (cara) ───────────────────────────
@@ -884,6 +997,7 @@ class Pipeline {
     // Las acciones van directo a Rust; con el control activo cada frame envía un lote
     // (vacío = latido para el perro guardián del botón).
     // En la práctica el motor corre igual, pero nada llega a Windows.
+    if (!this.practiceSession) actions = this.keyboardGestures(actions);
     if (!this.practiceSession && (actions.length || this.store.get().enabled)) void native.executeActions(actions);
 
     // Aviso en pantalla si la mano se perdió con el botón presionado.
@@ -912,19 +1026,19 @@ class Pipeline {
     this.feedRecorder(r.raw, t);
     this.store.set({
       engineState: r.state,
+      switcherOpen: r.switcher,
       handVisible: r.handVisible,
       hands: r.hands,
       frameProgress: Math.round(r.frameProgress * 10) / 10,
-      handLock: r.lock ? { state: r.lock.state, progress: Math.round(r.lock.progress * 10) / 10 } : null,
+      timeOutProgress: r.timeOut ? Math.round(r.timeOut.progress * 10) / 10 : 0,
     });
-    if (r.lock?.faceScore != null && r.lock.faceScore !== this.store.get().adminScore)
-      this.store.set({ adminScore: r.lock.faceScore });
-    if (r.lock?.event === "denied" && t - this.lastDeniedHud > 4000) {
+    if (r.timeOut?.faceScore != null && r.timeOut.faceScore !== this.store.get().adminScore)
+      this.store.set({ adminScore: r.timeOut.faceScore });
+    if (r.timeOut?.event === "denied" && t - this.lastDeniedHud > 4000) {
       this.lastDeniedHud = t;
-      void native.hudMessage("No te reconozco como admin: solo el admin puede tomar el control", "warn");
+      void native.hudMessage("No te reconozco como admin: solo el admin puede reactivar con la «T»", "warn");
     }
-    if (r.lock?.event === "claimed") void native.hudMessage("Mano fija: tenés el control");
-    if (r.lock?.event === "lost") void native.hudMessage("Se soltó la mano fija: mostrá la palma 1 s para retomar", "warn");
+    if (r.timeOut?.event === "toggle") this.onTimeOut();
     const m = r.metrics;
     const calibrating = this.calib.active;
     if (calibrating) {

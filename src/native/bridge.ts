@@ -64,6 +64,12 @@ export interface ControlStateEvent {
 
 type Unlisten = () => void;
 
+/** Dónde está el teclado en pantalla (escritorio virtual 0..1); `rect` nulo si está cerrado. */
+export interface KeyboardPlacement {
+  rect: { x: number; y: number; w: number; h: number } | null;
+  top: boolean;
+}
+
 export interface ForegroundApp {
   /** ejecutable sin «.exe», en minúsculas; "" si no se pudo averiguar (app desconocida) */
   exe: string;
@@ -307,6 +313,63 @@ export const native = {
   onMiniCamToggle(cb: () => void): Promise<Unlisten> {
     if (!isTauri) return Promise.resolve(() => {});
     return tauriListen<null>("minicam-toggle", () => cb());
+  },
+
+  /** Muestra (en el monitor del cursor) u oculta el teclado en pantalla. */
+  async keyboardShow(on: boolean): Promise<KeyboardPlacement> {
+    if (!isTauri) return { rect: on ? { x: 0.04, y: 0.6, w: 0.92, h: 0.36 } : null, top: false };
+    return tauriInvoke<KeyboardPlacement>("keyboard_show", { on });
+  },
+
+  /** Abre el teclado porque el foco entró en un campo de texto (en el monitor del campo, sin taparlo). */
+  async keyboardShowForField(): Promise<KeyboardPlacement> {
+    if (!isTauri) return { rect: { x: 0.04, y: 0.6, w: 0.92, h: 0.36 }, top: false };
+    return tauriInvoke<KeyboardPlacement>("keyboard_show_for_field");
+  },
+
+  /** Prende o apaga el aviso de foco en campos de texto (UI Automation; nunca lee el texto). */
+  setTextFocusWatch(on: boolean): Promise<void> {
+    return isTauri ? tauriInvoke("set_text_focus_watch", { on }) : Promise.resolve();
+  },
+
+  /** El foco pasó a otro elemento de otra app: ¿es un campo de texto editable? */
+  onTextFocus(cb: (editable: boolean) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<{ editable: boolean }>("text-focus", (p) => cb(p.editable));
+  },
+
+  /** Rust avisa dónde quedó el teclado (al abrirlo, moverlo con ⇅ o cerrarlo con ✕). */
+  onKeyboardPlacement(cb: (p: KeyboardPlacement) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<KeyboardPlacement>("keyboard-placement", cb);
+  },
+
+  /** El teclado avisa dónde están sus teclas (fracciones de su ventana). */
+  onKeyboardKeys(cb: (keys: { x: number; y: number; w: number; h: number }[]) => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<{ keys: { x: number; y: number; w: number; h: number }[] }>("keyboard-keys", (p) => cb(p.keys));
+  },
+
+  /** Le pide al teclado que vuelva a mandar dónde están sus teclas. */
+  async keyboardRequestKeys(): Promise<void> {
+    if (!isTauri) return;
+    emitToP ??= import("@tauri-apps/api/event").then((m) => m.emitTo);
+    await (await emitToP)("keyboard", "keyboard-report", null);
+  },
+
+  /** «Mostrar u ocultar el teclado» en el menú de la bandeja. */
+  onKeyboardToggle(cb: () => void): Promise<Unlisten> {
+    if (!isTauri) return Promise.resolve(() => {});
+    return tauriListen<null>("keyboard-toggle", () => cb());
+  },
+
+  /** Escribe texto en la app con el foco (gestos dentro del teclado). */
+  keyboardType(text: string): Promise<void> {
+    return isTauri ? tauriInvoke("keyboard_type", { text }) : Promise.resolve();
+  },
+
+  keyboardKey(key: "backspace" | "wordBackspace" | "enter" | "tab" | "left" | "right"): Promise<void> {
+    return isTauri ? tauriInvoke("keyboard_key", { key }) : Promise.resolve();
   },
 
   setAutostart(on: boolean): Promise<boolean> {

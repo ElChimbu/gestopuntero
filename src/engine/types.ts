@@ -70,8 +70,6 @@ export type EngineState =
   | "pinching"
   | "dragging"
   | "scrolling"
-  /** selector de ventanas abierto (🤙): cursor quieto, sin clics */
-  | "switching"
   /** perilla de volumen agarrada: cursor quieto, sin clics */
   | "knob";
 
@@ -180,6 +178,14 @@ export interface EngineConfig {
   windowSwitch: boolean;
   /** volumen con la perilla: garra para desbloquear y girar la mano */
   volumeKnob: boolean;
+  /** teclado en pantalla abierto: dentro de su área el cursor se engancha al centro de la tecla */
+  keyMagnet: KeyMagnet | null;
+}
+
+/** Teclas del teclado en pantalla, en coordenadas del escritorio virtual (0..1). */
+export interface KeyMagnet {
+  area: ScreenRect;
+  keys: ScreenRect[];
 }
 
 export const DEFAULT_CONFIG: EngineConfig = {
@@ -219,6 +225,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   precisionGain: false,
   windowSwitch: false,
   volumeKnob: false,
+  keyMagnet: null,
 };
 
 export const DEFAULT_CALIBRATION: CalibrationRect = {

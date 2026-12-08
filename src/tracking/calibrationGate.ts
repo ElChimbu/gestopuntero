@@ -3,14 +3,13 @@
 
 import type { CalibrationRect, EngineState } from "../engine/types";
 
-/** ¿El cursor está ocupado (botón apretado, pinza, scroll o selector de ventanas en curso)? */
+/** ¿El cursor está ocupado (botón apretado, pinza, scroll o perilla en curso)? */
 export function cursorBusy(state: EngineState, buttonDown: boolean): boolean {
   return (
     buttonDown ||
     state === "pinching" ||
     state === "dragging" ||
     state === "scrolling" ||
-    state === "switching" ||
     state === "knob"
   );
 }

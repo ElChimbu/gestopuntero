@@ -3,6 +3,9 @@
 //! monitores, indicador en pantalla y estado de pausa (fuente de verdad).
 
 mod foreground;
+mod keyboard;
+#[cfg(windows)]
+mod text_focus;
 mod hotkey;
 mod monitors;
 #[cfg(windows)]
@@ -41,7 +44,7 @@ use hotkey::{HotkeyOption, HotkeyService, HotkeyStatus};
 use monitors::MonitorInfo;
 
 const TRAY_ID: &str = "main-tray";
-const MAIN_WINDOW: &str = "main";
+pub(crate) const MAIN_WINDOW: &str = "main";
 const HUD_WINDOW: &str = "hud";
 const HUD_W: f64 = 460.0;
 const HUD_H: f64 = 84.0;
@@ -425,6 +428,60 @@ fn minicam_close(app: AppHandle) {
     let _ = app.emit_to(MAIN_WINDOW, "minicam-closed", ());
 }
 
+/// Muestra u oculta el teclado en pantalla (en el monitor del cursor).
+#[tauri::command]
+fn keyboard_show(on: bool, app: AppHandle) -> keyboard::KeyboardPlacement {
+    keyboard::show(&app, on, keyboard::is_top())
+}
+
+/// Abre el teclado porque el foco entró en un campo de texto: en el monitor del campo y sin taparlo.
+#[tauri::command]
+fn keyboard_show_for_field(app: AppHandle) -> keyboard::KeyboardPlacement {
+    #[cfg(windows)]
+    let field = text_focus::last_field();
+    #[cfg(not(windows))]
+    let field = None;
+    keyboard::show_for_field(&app, field)
+}
+
+/// Prende o apaga el aviso de «el foco entró en un campo de texto» (evento `text-focus`).
+#[tauri::command]
+fn set_text_focus_watch(on: bool, app: AppHandle) {
+    #[cfg(windows)]
+    text_focus::set(on, &app);
+    #[cfg(not(windows))]
+    let _ = (on, app);
+}
+
+/// ⇅ del teclado: lo pasa arriba o abajo del monitor.
+#[tauri::command]
+fn keyboard_flip(app: AppHandle) -> keyboard::KeyboardPlacement {
+    keyboard::set_top(!keyboard::is_top());
+    keyboard::show(&app, true, keyboard::is_top())
+}
+
+/// Escribe texto en la app que tiene el foco. Lo escrito no se registra en ningún lado.
+#[tauri::command]
+fn keyboard_type(text: String, app: AppHandle) {
+    #[cfg(windows)]
+    if let Err(e) = input_exec::send_text(&text) {
+        append_log(&app.state::<AppState>(), &format!("teclado: {e}"));
+        hud(&app, "No se pudo escribir en esa ventana (¿es de administrador?)", "warn");
+    }
+    #[cfg(not(windows))]
+    let _ = (text, app);
+}
+
+#[tauri::command]
+fn keyboard_key(key: input_exec::EditKey, app: AppHandle) {
+    #[cfg(windows)]
+    if let Err(e) = input_exec::send_edit_key(key) {
+        append_log(&app.state::<AppState>(), &format!("teclado: {e}"));
+    }
+    #[cfg(not(windows))]
+    let _ = (key, app);
+}
+
 #[tauri::command]
 async fn set_autostart(on: bool, app: AppHandle) -> Result<bool, String> {
     let al = app.autolaunch();
@@ -514,10 +571,11 @@ fn open_samples_folder(app: AppHandle) -> Result<(), String> {
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Abrir configuración", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Activar control", true, None::<&str>)?;
+    let keyboard = MenuItem::with_id(app, "keyboard", "Mostrar u ocultar el teclado", true, None::<&str>)?;
     let minicam = MenuItem::with_id(app, "minicam", "Mostrar u ocultar la mini-cámara", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let exit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &toggle, &minicam, &sep, &exit])?;
+    let menu = Menu::with_items(app, &[&open, &toggle, &keyboard, &minicam, &sep, &exit])?;
     *app.state::<AppState>().toggle_item.lock().unwrap() = Some(toggle);
 
     let label = app.state::<AppState>().hotkey_status.lock().unwrap().label.clone();
@@ -533,6 +591,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 set_control(app, on, "tray");
             }
             // El ajuste vive en la configuración (se guarda allá): ella decide y vuelve a llamar.
+            "keyboard" => {
+                let _ = app.emit_to(MAIN_WINDOW, "keyboard-toggle", ());
+            }
             "minicam" => {
                 let _ = app.emit_to(MAIN_WINDOW, "minicam-toggle", ());
             }
@@ -730,6 +791,12 @@ pub fn run() {
             dwell_indicator,
             set_minicam,
             minicam_close,
+            keyboard_show,
+            keyboard_show_for_field,
+            set_text_focus_watch,
+            keyboard_flip,
+            keyboard_type,
+            keyboard_key,
             hud_message,
             set_autostart,
             release_all,
@@ -780,6 +847,9 @@ pub fn run() {
             }
             if let Err(e) = build_dwell(app) {
                 append_log(&state, &format!("no se pudo crear el anillo de permanencia: {e}"));
+            }
+            if let Err(e) = keyboard::build(app, BROWSER_ARGS) {
+                append_log(&state, &format!("no se pudo crear el teclado en pantalla: {e}"));
             }
             if let Err(e) = build_minicam(app) {
                 append_log(&state, &format!("no se pudo crear la mini-cámara: {e}"));

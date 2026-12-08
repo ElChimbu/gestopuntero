@@ -205,8 +205,8 @@ export class PracticeSession {
         when: !!o.windowSwitch,
         title: "Cambiar de ventana",
         instruction:
-          "Hacé 🤙 (pulgar y meñique estirados) y sostenelo: se abre Alt + Tab. Mové la mano de costado para pasar de ventana y abrí la mano para elegir.",
-        hint: "Los otros tres dedos bien cerrados. Mové todo el brazo despacio: cada media palma es una ventana. El puño cancela.",
+          "Hacé 🤙 (pulgar y meñique estirados) y sostenelo: se abre Alt + Tab. Con el meñique estirado, bajá el pulgar contra los dedos para pasar a la siguiente ventana y abrí la mano para elegir.",
+        hint: "Índice, medio y anular bien cerrados; el meñique no se baja. Un toque del pulgar es una ventana: levantalo antes del siguiente. El puño cancela.",
         needed: 1,
       },
       {

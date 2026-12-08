@@ -1,5 +1,5 @@
 // Reconocimiento del admin dentro del worker de seguimiento: carga el FaceLandmarker de MediaPipe
-// solo cuando hace falta (registro o reclamo de la mano fija con «solo el admin») y lo corre
+// solo cuando hace falta (registro, o reactivar con la «T» con «solo el admin») y lo corre
 // únicamente en esos momentos, nunca en cada cuadro. Nada de imagen sale de acá: solo números.
 
 import { FaceLandmarker } from "@mediapipe/tasks-vision";
@@ -56,7 +56,7 @@ export class AdminFace {
   private enrollFrom: number | null = null;
   private enrollMsg: string | null = null;
 
-  /** ¿Hay que pedir la cara al reclamar la mano fija? */
+  /** ¿Hay que pedir la cara al reactivar con la «T»? */
   get gating(): boolean {
     return this.adminOnly && this.template !== null;
   }

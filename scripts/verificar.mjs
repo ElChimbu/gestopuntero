@@ -16,6 +16,7 @@ const steps = [
   { grupo: "ts", nombre: "vitest", cmd: "npx vitest run", cwd: root, conteo: /Tests\s+(.+?)\s*$/m },
   { grupo: "rust", nombre: "input-exec test", cmd: "cargo test --quiet", cwd: exec, conteo: /test result: (ok\. \d+ passed[^;]*;[^;]*failed)/ },
   { grupo: "rust", nombre: "input-exec clippy", cmd: "cargo clippy --quiet --all-targets -- -D warnings", cwd: exec },
+  { grupo: "rust", nombre: "app test", cmd: "cargo test --quiet --lib", cwd: tauri, conteo: /test result: (ok\. \d+ passed[^;]*;[^;]*failed)/ },
   { grupo: "rust", nombre: "app clippy", cmd: "cargo clippy --quiet --all-targets -- -D warnings", cwd: tauri },
 ];
 

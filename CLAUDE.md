@@ -43,7 +43,7 @@ npm run verificar -- rust  # solo Rust
 npm test                   # solo vitest
 ```
 
-`input-exec` no es miembro de un workspace: sus tests se corren desde su carpeta (el script ya lo hace). La app (`src-tauri`) no tiene tests unitarios; se valida con clippy.
+`input-exec` no es miembro de un workspace: sus tests se corren desde su carpeta (el script ya lo hace). La app (`src-tauri`) tiene pocos tests unitarios (lógica pura, como la ubicación del teclado); el resto se valida con clippy.
 
 ## Pruebas
 

@@ -217,8 +217,8 @@ export function Preview({ s }: Props) {
           <div className="preview-badge">Cargando modelo de manos…</div>
         )}
         {s.enabled && s.engineState === "scrolling" && <div className="preview-badge right">Scroll con el puño</div>}
-        {s.enabled && s.engineState === "switching" && (
-          <div className="preview-badge right">Ventanas: mové de costado · abrí la mano elige · puño cancela</div>
+        {s.enabled && s.switcherOpen && (
+          <div className="preview-badge right">Ventanas: bajá el pulgar pasa · abrí la mano elige · puño cancela · la otra mano apunta</div>
         )}
         {s.enabled && s.engineState === "knob" && (
           <div className="preview-badge right">Volumen: girá la mano · abrí para soltar</div>
@@ -231,11 +231,9 @@ export function Preview({ s }: Props) {
             ))}
           </ul>
         )}
-        {s.enabled && s.handLock?.state === "waiting" && (
+        {s.timeOutProgress > 0 && (
           <div className="preview-badge">
-            {s.handLock.progress > 0
-              ? `Mano fija: sostené la palma… ${Math.round(s.handLock.progress * 100)} %`
-              : "Mano fija: mostrá la palma abierta 1 s para tomar el control"}
+            {`Tiempo fuera: sostené la «T»… ${Math.round(s.timeOutProgress * 100)} % (${s.enabled ? "pausa" : "reactiva"})`}
           </div>
         )}
         {s.enabled && s.frameProgress > 0 && s.frameProgress < 1 && (

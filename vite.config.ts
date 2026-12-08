@@ -20,8 +20,8 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
-      // Ventana de configuración + indicador flotante + anillo de permanencia + mini-cámara
-      input: { main: "index.html", hud: "hud.html", dwell: "dwell.html", minicam: "minicam.html" },
+      // Ventana de configuración + indicador flotante + anillo de permanencia + mini-cámara + teclado
+      input: { main: "index.html", hud: "hud.html", dwell: "dwell.html", minicam: "minicam.html", keyboard: "keyboard.html" },
     },
   },
   test: {

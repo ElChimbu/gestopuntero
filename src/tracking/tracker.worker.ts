@@ -9,12 +9,13 @@ type WasmFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 import { computeFeatures, type HandFeatures } from "../engine/features";
 import { GestureEngine } from "../engine/gestureEngine";
 import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
-import { HandLock } from "../engine/handLock";
+import { TimeOutGesture } from "../engine/timeOut";
+import { WindowSwitcher } from "../engine/switcher";
 import { AdminFace } from "./adminFace";
 import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
-import type { FromWorker, HandDebug, HandLockInfo, ToWorker } from "./protocol";
+import type { FromWorker, HandDebug, TimeOutInfo, ToWorker } from "./protocol";
 import { DetectorScheduler, Doze } from "./scheduler";
 import { cursorBusy, DeferredCalibration } from "./calibrationGate";
 
@@ -49,11 +50,15 @@ const engine = new GestureEngine();
 const twoHands = new TwoHandGestures();
 // Una calibración nueva en plena pinza o scroll espera al primer cuadro con el cursor libre.
 const calibGate = new DeferredCalibration((rect) => engine.setCalibration(rect));
-const engineBusy = () => cursorBusy(engine.currentState, engine.isButtonDown);
+const switcher = new WindowSwitcher();
+const engineBusy = () => cursorBusy(engine.currentState, engine.isButtonDown) || switcher.active;
 let controlPref: ControlHandPref = "auto";
 let lastControl: Vec2 | null = null;
-const lock = new HandLock();
-let handLock = false;
+const timeOut = new TimeOutGesture();
+/** «T» de tiempo fuera para pausar y reactivar */
+let timeOutOn = true;
+/** se pausó con la «T»: hay que seguir mirando (aunque la ventana esté oculta) para reactivar */
+let watchWhilePaused = false;
 const admin = new AdminFace();
 let faceModelUrl: string | null = null;
 /** grabador de muestras activo */
@@ -61,11 +66,11 @@ let recording = false;
 /** carga el modelo de caras recién cuando se va a usar */
 function syncAdminFace() {
   if (!fileset || !currentDelegate) return;
-  if (admin.enrolling || (handLock && admin.gating)) {
+  if (admin.enrolling || (timeOutOn && admin.gating)) {
     void ensureModuleFactory().then(() => admin.ensure(fileset, faceModelUrl, currentDelegate));
   }
 }
-/** gestos de dos manos activados (aparte de la mano fija) */
+/** gestos de dos manos activados (aparte de la «T» y 🤙) */
 let twoGestures = true;
 let visible = true;
 let enabled = false;
@@ -160,7 +165,8 @@ function emptyResult(actions: Action[]): FromWorker {
     debug: null,
     frameStatus: "",
     metrics: null,
-    lock: null,
+    timeOut: null,
+    switcher: switcher.active,
     raw: null,
   };
 }
@@ -205,8 +211,9 @@ function describeHand(f: HandFeatures, control: boolean): HandDebug {
 
 function handleFrame(frame: VideoFrame | ImageBitmap) {
   if (!lmOne) return;
-  // En pausa y con la ventana oculta no hace falta detectar: ahorro de CPU.
-  idleNow = !enabled && !visible;
+  // En pausa y con la ventana oculta no hace falta detectar (ahorro de CPU), salvo que se haya
+  // pausado con la «T»: entonces se sigue mirando para reactivar con otra «T».
+  idleNow = !enabled && !visible && !watchWhilePaused;
   if (idleNow) return;
   // Modo reposo: sin manos hace 2 min, 5 cuadros por segundo.
   if (!doze.shouldProcess(performance.now())) {
@@ -250,36 +257,57 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
     }
   }
 
-  // Con la mano fija y el control activo, solo manda la mano reclamada; en pausa (vista previa,
-  // calibración, práctica) se elige como siempre.
-  let ci: number;
-  let lockInfo: HandLockInfo | null = null;
-  if (enabled && handLock) {
-    // «Solo el admin»: la cara se mira únicamente mientras alguien sostiene la palma.
-    const gate = admin.gating
-      ? (i: number, progress: number, claimId: number, tt: number) =>
-          admin.gate(feats[i].indexMcp, progress, claimId, tt, frame, aspect)
-      : undefined;
-    const lr = lock.update(
-      feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp, size: f.palmLength, open: f.open })),
-      controlPref,
-      t,
-      gate,
-    );
-    ci = lr.index;
-    if (lr.state === "locked" && lr.intruder) scheduler.boost(t);
-    lockInfo = {
-      state: lr.state,
-      progress: lr.progress,
-      event: lr.event,
-      faceScore: admin.gating ? admin.lastScore : null,
-    };
+  // «T» de tiempo fuera: pausa o reactiva el control. Con «solo el admin», para reactivar se
+  // mira la cara (únicamente mientras se sostiene la «T»); pausar lo puede hacer cualquiera.
+  let timeOutInfo: TimeOutInfo | null = null;
+  let holdingT = false;
+  if (timeOutOn) {
+    const gate =
+      !enabled && admin.gating
+        ? (at: Vec2, progress: number, claimId: number, tt: number) => admin.gate(at, progress, claimId, tt, frame, aspect)
+        : undefined;
+    const tr = timeOut.update(feats, t, gate);
+    holdingT = tr.holding;
+    if (holdingT) scheduler.boost(t); // las dos manos en cada cuadro mientras se sostiene
+    if (tr.event === "toggle" && enabled) watchWhilePaused = true;
+    timeOutInfo = { progress: tr.progress, event: tr.event, faceScore: gate ? admin.lastScore : null };
+  }
+  // Con la «T» en curso el puntero se queda quieto (sin mano, el motor suelta el botón).
+  let ci = holdingT
+    ? -1
+    : chooseControlHand(
+        feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
+        controlPref,
+        lastControl,
+      );
+  // Cambiar de ventana con 🤙: la mano que sostiene el selector no mueve el puntero; si hay otra a
+  // la vista, esa apunta (y puede hacer clic en una miniatura).
+  let switcherActions: Action[] = [];
+  if (enabled && engine.config.windowSwitch) {
+    const allowed = () => !holdingT;
+    const canOpen = engine.currentState === "pointing" && !engine.isButtonDown;
+    const wasActive = switcher.active;
+    const sw = switcher.update(feats, t, allowed, canOpen);
+    switcherActions = sw.actions;
+    if (switcher.active) {
+      scheduler.boost(t); // que la otra mano se vea en cada cuadro
+      if (holdingT || sw.holder < 0) {
+        ci = -1;
+      } else {
+        const others: number[] = [];
+        feats.forEach((_, i) => i !== sw.holder && others.push(i));
+        const k = chooseControlHand(
+          others.map((i) => ({ handedness: feats[i].handedness, anchor: feats[i].indexMcp })),
+          controlPref,
+          lastControl,
+        );
+        ci = k >= 0 ? others[k] : -1;
+      }
+    } else if (wasActive) {
+      engine.blockAfterGesture();
+    }
   } else {
-    ci = chooseControlHand(
-      feats.map((f) => ({ handedness: f.handedness, anchor: f.indexMcp })),
-      controlPref,
-      lastControl,
-    );
+    switcherActions = switcher.cancel();
   }
   const control = ci >= 0 ? feats[ci] : null;
   if (control) lastControl = control.indexMcp;
@@ -288,7 +316,10 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   let twoActions: Action[] = [];
   let events: TwoHandEvent[] = [];
   if (enabled) {
-    const two = twoHands.update(feats, t, engine.lastSnapAt, engine.scrollActive);
+    // la mano del selector no participa (su puño de cancelar más el de la otra mano no es un zoom)
+    // durante la «T» tampoco (dos manos juntas podrían parecer un aplauso)
+    const twoFeats = holdingT ? [] : switcher.active ? (control ? [control] : []) : feats;
+    const two = twoHands.update(twoFeats, t, engine.lastSnapAt, engine.scrollActive);
     if (two.busy) engine.suspend(t + 150);
     // Un gesto de dos manos con el botón presionado podría soltar algo donde no se quería.
     if (!engine.isButtonDown) {
@@ -298,7 +329,12 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   }
   calibGate.flush(engineBusy());
   const out = engine.updateFeatures(control, t);
-  const actions = [...out.actions, ...twoActions];
+  // Clic de la otra mano con el selector abierto: Windows ya eligió la ventana; soltamos Alt
+  // después del clic (las acciones del motor van primero en el lote).
+  if (switcher.active && out.actions.some((a) => a.type === "leftUp")) {
+    switcherActions = [...switcherActions, ...switcher.commit()];
+  }
+  const actions = [...out.actions, ...twoActions, ...switcherActions];
   procAvg = procAvg * 0.9 + (performance.now() - t0) * 0.1;
   framesDone++;
 
@@ -349,7 +385,8 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       metrics: control
         ? { pinch: control.pinchRatio, palm: control.palmLength, cx: control.palmCenter.x, cy: control.palmCenter.y }
         : null,
-      lock: lockInfo,
+      timeOut: timeOutInfo,
+      switcher: switcher.active,
       raw,
     },
     [...(landmarks ? [landmarks.buffer] : []), ...(raw ? [raw.lm.buffer, ...(raw.world ? [raw.world.buffer] : [])] : [])],
@@ -389,7 +426,7 @@ function stopStream() {
 
 /** Libera el botón si el motor lo tenía presionado (cámara perdida, flujo detenido). */
 function emitRelease() {
-  const actions = engine.forceRelease();
+  const actions = [...engine.forceRelease(), ...switcher.cancel()];
   twoHands.reset();
   calibGate.flush(engineBusy());
   if (actions.length || enabled) post(emptyResult(actions));
@@ -555,12 +592,14 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         twoHands.setConfig(c.twoHand);
         twoGestures = !!(c.twoHand.clap || c.twoHand.frame || c.twoHand.zoom);
       }
-      if (c.handLock !== undefined && c.handLock !== handLock) {
-        handLock = c.handLock;
-        lock.reset();
+      if (c.timeOut !== undefined && c.timeOut !== timeOutOn) {
+        timeOutOn = c.timeOut;
+        timeOut.reset();
+        if (!timeOutOn) watchWhilePaused = false;
       }
-      if (c.twoHand || c.handLock !== undefined) {
-        const wanted = twoGestures || handLock;
+      if (c.twoHand || c.timeOut !== undefined || c.engine) {
+        // con 🤙 la otra mano apunta y la «T» es de dos manos: hace falta el reconocedor de dos manos
+        const wanted = twoGestures || timeOutOn || engine.config.windowSwitch;
         if (wanted !== twoWanted) {
           twoWanted = wanted;
           void syncTwoHandLandmarker();
@@ -573,8 +612,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         if (c.adminOnly !== undefined) admin.adminOnly = c.adminOnly;
         if (c.adminFace !== undefined) admin.template = c.adminFace;
         const faceChanged = (admin.template?.savedAt ?? null) !== prevFace;
-        // al pasar a «solo el admin» (o cambiar la cara), quien tenga el control tiene que reclamarlo de nuevo
-        if (admin.gating !== was || (admin.gating && faceChanged)) lock.reset();
+        if (admin.gating !== was || (admin.gating && faceChanged)) timeOut.reset();
         if (!admin.gating && !admin.enrolling) admin.close();
       }
       syncAdminFace();
@@ -585,10 +623,11 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     case "enabled": {
       enabled = msg.enabled;
-      lock.reset();
+      // la «T» no se resetea: la misma «T» que pausó no tiene que reactivar enseguida
+      if (enabled) watchWhilePaused = false;
       doze.wake(performance.now());
       twoHands.reset();
-      post(emptyResult(engine.setEnabled(msg.enabled)));
+      post(emptyResult([...engine.setEnabled(msg.enabled), ...switcher.cancel()]));
       calibGate.flush(engineBusy());
       break;
     }

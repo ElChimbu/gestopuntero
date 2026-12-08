@@ -9,7 +9,7 @@ import type { Vec2 } from "./types";
  * desvío de esos números durante el registro.
  *
  * No es seguridad: distingue entre las pocas personas de una casa u oficina, no a un parecido.
- * Solo se corre cuando alguien reclama la mano fija, no en cada cuadro.
+ * Solo se corre mientras alguien sostiene la «T» para reactivar, no en cada cuadro.
  */
 
 export interface FacePoint {

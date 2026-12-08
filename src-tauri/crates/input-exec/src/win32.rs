@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    KEYEVENTF_UNICODE, VK_BACK, VK_RETURN, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
     MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
@@ -51,6 +51,59 @@ fn chord(inputs: &mut Vec<INPUT>, mods: &[u16], vk: u16) {
 }
 
 const MOVE_ABS: u32 = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+
+fn send_all(inputs: &[INPUT]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        // un Ctrl a medio camino no puede quedar apretado
+        let ups = [key(VK_CONTROL, true)];
+        unsafe { SendInput(ups.len() as u32, ups.as_ptr(), size_of::<INPUT>() as i32) };
+        Err(format!("SendInput insertó {sent} de {} teclas (¿ventana con privilegios de administrador?)", inputs.len()))
+    }
+}
+
+/// Escribe texto en la ventana que tiene el foco como caracteres Unicode (ñ, tildes y símbolos
+/// salen igual con cualquier distribución de teclado). Cada carácter baja y sube en la misma llamada.
+pub fn send_text(text: &str) -> Result<(), String> {
+    let mut inputs = Vec::new();
+    for u in crate::text_units(text) {
+        for up in [false, true] {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: 0,
+                        wScan: u,
+                        dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            });
+        }
+    }
+    send_all(&inputs)
+}
+
+/// Teclas de edición del teclado en pantalla.
+pub fn send_edit_key(k: crate::EditKey) -> Result<(), String> {
+    use crate::EditKey::*;
+    let mut inputs = Vec::new();
+    match k {
+        Backspace => chord(&mut inputs, &[], VK_BACK),
+        WordBackspace => chord(&mut inputs, &[VK_CONTROL], VK_BACK),
+        Enter => chord(&mut inputs, &[], VK_RETURN),
+        Tab => chord(&mut inputs, &[], VK_TAB),
+        Left => chord(&mut inputs, &[], VK_LEFT),
+        Right => chord(&mut inputs, &[], VK_RIGHT),
+    }
+    send_all(&inputs)
+}
 
 impl Injector for SendInputInjector {
     fn inject(&mut self, events: &[InputEvent]) -> Result<(), String> {

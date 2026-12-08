@@ -35,7 +35,7 @@ describe("búsqueda de la segunda mano", () => {
     for (let t = 0; t < 1000; t += 33) expect(s.pick(t)).toBe("one");
   });
 
-  it("con la mano fija y otra mano a la vista busca con el de dos un rato", () => {
+  it("con un gesto de dos manos en curso busca con el de dos un rato", () => {
     const s = new DetectorScheduler();
     s.pick(0);
     s.boost(10);

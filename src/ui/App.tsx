@@ -22,6 +22,13 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
       detail: `Gestos en pausa en ${appName(s.foregroundApp?.exe ?? "")} (perfil de la app). Cambiá de app para seguir.`,
     };
   }
+  if (s.switcherOpen) {
+    return {
+      label: "Control activo",
+      tone: "active",
+      detail: "Cambiando de ventana (🤙): bajá el pulgar para pasar, abrí la mano para elegir",
+    };
+  }
   if (s.camera !== "running" || s.model !== "ready" || s.engineState === "searching" || s.engineState === "paused") {
     return {
       label: "Buscando mano",
@@ -36,13 +43,11 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
         ? "Arrastrando"
         : s.engineState === "scrolling"
           ? "Desplazando con el puño"
-          : s.engineState === "switching"
-            ? "Cambiando de ventana (🤙)"
-            : s.engineState === "knob"
-              ? "Perilla de volumen: girá la mano"
-              : s.hands > 1
-            ? "Apuntando · dos manos a la vista"
-            : "Apuntando";
+          : s.engineState === "knob"
+            ? "Perilla de volumen: girá la mano"
+            : s.hands > 1
+              ? "Apuntando · dos manos a la vista"
+              : "Apuntando";
   return { label: "Control activo", tone: "active", detail };
 }
 
@@ -72,7 +77,7 @@ function AdminFacePanel({ s }: { s: PipelineState }) {
       {registered ? (
         <>
           <Toggle k="adminOnly" s={s}>
-            Solo el admin: la mano fija la toma únicamente quien tiene tu cara (se mira la cara solo durante ese segundo)
+            Solo el admin: con la «T» puede pausar cualquiera, pero reactivar solo quien tiene tu cara (se mira la cara solo mientras se sostiene la «T»)
           </Toggle>
           {s.settings.adminOnly && s.adminScore !== null && (
             <p className="muted small">
@@ -640,6 +645,13 @@ export function App() {
                 >
                   Grabar muestras
                 </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => void pipeline.toggleKeyboard()}
+                  title="Teclado en pantalla con teclas grandes: apuntá y hacé la pinza (también en la bandeja)"
+                >
+                  {s.keyboardOpen ? "Cerrar teclado" : "Teclado"}
+                </button>
               </div>
             </div>
             <dl className="gestures">
@@ -872,8 +884,8 @@ export function App() {
               Clic derecho: pulgar + anular
             </Toggle>
             <Toggle k="windowSwitch" s={s}>
-              Cambiar de ventana: 🤙 (pulgar y meñique) abre Alt + Tab, mover la mano de costado recorre, abrir la mano
-              elige y el puño cancela
+              Cambiar de ventana: 🤙 (pulgar y meñique) abre Alt + Tab; con el meñique estirado, bajar el pulgar pasa a la
+              siguiente; abrir la mano elige y el puño cancela. Mientras tanto, la otra mano mueve el puntero
             </Toggle>
             <Toggle k="volumeKnob" s={s}>
               Perilla de volumen: la «garra» (dedos curvados como agarrando una perilla) quieta medio segundo la
@@ -965,21 +977,19 @@ export function App() {
                 <option value="Left">Izquierda</option>
               </select>
             </label>
-            <Toggle k="handLock" s={s}>
-              Mano fija: con varias personas a la vista, controla solo quien mostró la palma abierta 1 s
+            <Toggle k="timeOut" s={s}>
+              Tiempo fuera («T»): una mano plana arriba y la otra vertical debajo, con los dedos tocando la palma, sostenida
+              medio segundo, pausa el control; otra «T» lo reactiva
             </Toggle>
-            {st.handLock && (
+            {st.timeOut && (
               <p className="muted small">
-                {s.enabled && s.handLock
-                  ? s.handLock.state === "locked"
-                    ? "Tenés el control; las demás manos se ignoran. Si tu mano no se ve 3 s, se suelta."
-                    : "Nadie tiene el control: mostrá la palma abierta y quieta 1 s."
-                  : "Al activar el control, mostrá la palma abierta y quieta 1 s para tomarlo."}
+                Pausado con la «T», se sigue mirando la cámara para reactivar aunque esta ventana esté oculta. Con el
+                atajo o la bandeja, también se reactiva con la «T» mientras esta ventana esté a la vista.
               </p>
             )}
-            {st.handLock && <AdminFacePanel s={s} />}
+            {st.timeOut && <AdminFacePanel s={s} />}
             <p className="muted small">
-              {st.clap || st.frame || st.zoom || st.handLock
+              {st.clap || st.frame || st.zoom || st.timeOut
                 ? `Se siguen hasta dos manos (${s.hands} a la vista).`
                 : "Sin gestos de dos manos se sigue una sola mano: usa menos CPU."}
             </p>
@@ -1033,6 +1043,10 @@ export function App() {
             </Toggle>
             <Toggle k="hud" s={s}>
               Indicador en pantalla (pausa, aplauso, pantalla completa…)
+            </Toggle>
+            <Toggle k="keyboardAuto" s={s}>
+              Abrir el teclado en pantalla al tocar un campo de texto (en cualquier app o en la web), solo con el
+              control activo; se cierra solo al salir del campo
             </Toggle>
             <Toggle k="miniCam" s={s}>
               Mini-cámara flotante: el área calibrada y tu mano, aunque esta ventana esté minimizada o en la bandeja

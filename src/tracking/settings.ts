@@ -34,6 +34,8 @@ export interface Settings {
   windowSwitch: boolean;
   /** volumen con la perilla (garra + girar la mano); apagado por defecto */
   volumeKnob: boolean;
+  /** abrir el teclado en pantalla al tocar un campo de texto (solo con el control activo) */
+  keyboardAuto: boolean;
   swipeTarget: SwipeTarget;
   /** clic por permanencia (dejar el cursor quieto) */
   dwellClick: boolean;
@@ -41,9 +43,9 @@ export interface Settings {
   /** ajustar la calibración sola si la cámara se movió */
   autoRecalibrate: boolean;
   controlHand: ControlHand;
-  /** mano fija: con varias personas a la vista, solo controla la que mostró la palma */
-  handLock: boolean;
-  /** con la mano fija, solo el admin (reconocido por la cara) puede tomar el control */
+  /** «T» de tiempo fuera con las dos manos: pausa y reactiva el control (reemplaza a la mano fija) */
+  timeOut: boolean;
+  /** solo el admin (reconocido por la cara) puede reactivar con la «T» */
   adminOnly: boolean;
   monitorMode: MonitorMode;
   physicalPriority: boolean;
@@ -81,12 +83,13 @@ export const DEFAULT_SETTINGS: Settings = {
   swipe: false,
   windowSwitch: false,
   volumeKnob: false,
+  keyboardAuto: true,
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,
   autoRecalibrate: true,
   controlHand: "auto",
-  handLock: false,
+  timeOut: true,
   adminOnly: false,
   monitorMode: "all",
   physicalPriority: true,
@@ -121,6 +124,8 @@ export function loadSettings(): Settings {
     const s = { ...DEFAULT_SETTINGS, ...stored, appProfiles: sanitizeProfiles(stored.appProfiles) };
     // un modo de clic desconocido (config de otra versión) vuelve al de siempre
     if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
+    // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
+    delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
     return s;
   } catch {
     return { ...DEFAULT_SETTINGS };

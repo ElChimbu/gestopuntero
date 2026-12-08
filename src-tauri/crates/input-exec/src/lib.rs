@@ -27,7 +27,7 @@ pub use physical::{PhysicalActivity, PhysicalFilter};
 pub use plan::{plan_batch, plan_batch_held, Held, InputEvent, Planned, Shortcut, SwitcherKey};
 
 #[cfg(windows)]
-pub use win32::SendInputInjector;
+pub use win32::{send_edit_key, send_text, SendInputInjector};
 
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +58,43 @@ pub enum Action {
     SwitcherClose { accept: bool },
     /// volumen general de Windows: pasos de 2 % (positivo sube)
     Volume { steps: i32 },
+}
+
+/// Teclas de edición del teclado en pantalla (las letras van como texto Unicode).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditKey {
+    Backspace,
+    /// Ctrl + Retroceso: borra la palabra anterior
+    WordBackspace,
+    Enter,
+    Tab,
+    Left,
+    Right,
+}
+
+/// Unidades UTF-16 de un texto para el teclado en pantalla: sin caracteres de control (los saltos
+/// de línea y tabulaciones van como `EditKey`) y con un tope por llamada.
+pub fn text_units(text: &str) -> Vec<u16> {
+    const MAX_CHARS: usize = 64;
+    let clean: String = text.chars().filter(|c| !c.is_control()).take(MAX_CHARS).collect();
+    clean.encode_utf16().collect()
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn texto_unicode_sin_controles_y_con_tope() {
+        assert_eq!(text_units("ñá"), vec![0xF1, 0xE1]);
+        // fuera del plano básico: par sustituto
+        assert_eq!(text_units("😀"), vec![0xD83D, 0xDE00]);
+        assert_eq!(text_units("a\nb\tc\u{7}"), vec![b'a' as u16, b'b' as u16, b'c' as u16]);
+        assert_eq!(text_units(&"x".repeat(500)).len(), 64);
+        let k: EditKey = serde_json::from_str(r#""wordBackspace""#).unwrap();
+        assert_eq!(k, EditKey::WordBackspace);
+    }
 }
 
 /// Hacia dónde se mueve la marca en el selector de ventanas.

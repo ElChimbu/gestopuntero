@@ -103,16 +103,23 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
     const old = { ...DEFAULT_SETTINGS } as Partial<typeof DEFAULT_SETTINGS>;
     delete old.miniCam;
     delete old.miniCamHideInCapture;
-    delete old.handLock;
+    delete old.timeOut;
     delete old.precisionGain;
     delete old.adminOnly;
     stored(old);
     const s = loadSettings();
     expect(s.miniCam).toBe(false);
     expect(s.miniCamHideInCapture).toBe(false);
-    expect(s.handLock).toBe(false);
+    expect(s.timeOut).toBe(true);
     expect(s.precisionGain).toBe(false);
     expect(s.adminOnly).toBe(false);
+  });
+
+  it("una config con la mano fija (0.4.1) carga con la «T» y sin el campo viejo", () => {
+    stored({ ...DEFAULT_SETTINGS, timeOut: undefined, handLock: true });
+    const s = loadSettings() as ReturnType<typeof loadSettings> & { handLock?: boolean };
+    expect(s.handLock).toBeUndefined();
+    expect(s.timeOut).toBe(true);
   });
 
   it("un modo de clic desconocido vuelve al de siempre", () => {

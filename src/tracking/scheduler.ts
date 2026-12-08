@@ -34,8 +34,8 @@ export class DetectorScheduler {
   }
 
   /**
-   * Con la mano fija y otra mano a la vista: el reconocedor de una mano puede quedarse siguiendo a
-   * la ajena, así que se busca con el de dos manos un rato para reencontrar la propia.
+   * Mientras un gesto necesita las dos manos en cada cuadro (la «T» sostenida, el selector de 🤙
+   * con la otra mano apuntando), se sigue con el reconocedor de dos manos un rato.
    */
   boost(t: number): void {
     if (this.twoEnabled) this.twoUntil = Math.max(this.twoUntil, t + this.twoModeMs);

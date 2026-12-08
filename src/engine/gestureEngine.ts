@@ -2,8 +2,8 @@ import { OneEuro2D, PRECISION, smoothingToFilter, speedGain } from "./filters";
 import { computeFeatures, HandFeatures, mapToUnit } from "./features";
 import { constrainToScreens, targetRect } from "./screens";
 import { SwipeDetector } from "./swipe";
-import { WindowSwitcher } from "./switcher";
 import { VolumeKnob } from "./volumeKnob";
+import { KeySnap } from "./keyMagnet";
 import { DwellClicker } from "./dwell";
 import {
   Action,
@@ -88,8 +88,8 @@ export class GestureEngine {
   private openCount = 0;
   private rightLatched = false;
   private readonly swipe = new SwipeDetector();
-  private readonly switcher = new WindowSwitcher();
   private readonly knob = new VolumeKnob();
+  private readonly keySnap = new KeySnap();
   private readonly dwell = new DwellClicker((a, b) => this.screenDist(a, b));
   private rightOpenCount = 0;
   private ratioHist: number[] = [];
@@ -232,6 +232,16 @@ export class GestureEngine {
     this.suspendUntil = Math.max(this.suspendUntil, untilT);
   }
 
+  /**
+   * Después de un gesto de otra capa (el selector de ventanas): abrir o cerrar la mano que lo
+   * hizo no es una pinza ni un scroll hasta ver la mano neutra, como al salir del zoom.
+   */
+  blockAfterGesture(): void {
+    this.armed = false;
+    this.neutralCount = 0;
+    this.fistBlocked = true;
+  }
+
   /** Fuerza la liberación (cámara desconectada, error, salida). */
   forceRelease(): Action[] {
     const actions: Action[] = [];
@@ -347,42 +357,6 @@ export class GestureEngine {
     // No mientras se resuelve un toque del pulgar: al separar pulgar y medio (clic central,
     // chasquido) el medio queda extendido como en la pose de dos dedos.
     const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
-
-    // Cambiar de ventana con 🤙: mientras el selector está abierto (Alt apretado) el cursor queda
-    // quieto y no hay clics. No se abre en medio de un toque del pulgar ni con el botón apretado.
-    if (this.state === "switching" && !this.cfg.windowSwitch) {
-      actions.push(...this.switcher.cancel());
-      this.state = "pointing";
-    }
-    if (this.cfg.windowSwitch && (this.state === "switching" || (this.state === "pointing" && !tapBusy && !this.buttonDown))) {
-      const sw = this.switcher.update(features, tMs);
-      if (sw.length || this.switcher.active) {
-        actions.push(...sw);
-        const closed = sw.find((a) => a.type === "switcherClose");
-        if (this.switcher.active) {
-          this.state = "switching";
-          this.knob.cancel(); // un desbloqueo de la perilla a medias no sigue contando
-        } else if (closed) {
-          this.state = "pointing";
-          if (closed.type === "switcherClose" && !closed.accept) {
-            // cancelado con el puño: abrirlo no es una pinza ni un scroll (como al salir del zoom)
-            this.armed = false;
-            this.neutralCount = 0;
-            this.fistBlocked = true;
-          }
-        }
-        this.dwell.reset(this.cursor);
-        this.inertia = null;
-        this.swipe.reset();
-        this.closeCount = 0;
-        this.tap = null;
-        this.tapRelease = null;
-        this.pendingSnap = null;
-        this.holdCursor(fp, tMs);
-        this.prevFiltered = fp;
-        return this.output(actions, features, pointer, ratio);
-      }
-    }
 
     // Perilla de volumen: la garra quieta desbloquea; agarrada, el cursor queda quieto y girar la
     // mano cambia el volumen. Se desbloquea solo desde apuntar, sin toques ni botón en curso.
@@ -645,15 +619,21 @@ export class GestureEngine {
     const settling = t < this.settleUntil || (t < this.settleMaxUntil && speed < SETTLE_STILL_SPEED);
     if (!settling) this.settleMaxUntil = 0;
     if (settling && this.cursor) {
-      // Cursor quieto mientras los dedos terminan de moverse y el filtro converge.
-      this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      // Cursor quieto mientras los dedos terminan de moverse y el filtro converge. Enganchado a
+      // una tecla, el cursor no es donde apunta la mano: el desfase no se toca (no se acumula).
+      if (this.keySnap.key < 0) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
       this.record(t, this.cursor);
       return;
     }
 
     this.applyGain(fp, dt);
 
-    const target = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
+    // Teclado en pantalla abierto: dentro de su área, el cursor se engancha al centro de la tecla.
+    const target = this.keySnap.apply(
+      this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y }),
+      this.cfg.keyMagnet,
+      this.cfg.layout.aspect,
+    );
     this.emitMove(actions, target);
     this.record(t, target);
     if (restingTap && this.tap) this.tap.pos = target;
@@ -922,8 +902,7 @@ export class GestureEngine {
   }
 
   private releaseAndReset(actions: Action[]): void {
-    // selector de ventanas abierto: Esc y soltar Alt (cancelar es más seguro que elegir a ciegas)
-    actions.push(...this.switcher.cancel());
+    // perilla de volumen agarrada: se suelta (no queda nada apretado)
     this.knob.cancel();
     if (this.buttonDown) {
       actions.push({ type: "leftUp" });

@@ -1,170 +1,183 @@
 import { describe, expect, it } from "vitest";
-import { computeFeatures, rectFromCorners } from "../features";
-import { GestureEngine } from "../gestureEngine";
-import { IDLE_CANCEL_MS, STEP_PALMS } from "../switcher";
-import type { Action, EngineConfig } from "../types";
+import { computeFeatures, type HandFeatures } from "../features";
+import { IDLE_CANCEL_MS, LOST_MS, WindowSwitcher } from "../switcher";
+import type { Action } from "../types";
 import { synthHand, type SynthOptions } from "./synthHand";
 
 const FRAME_MS = 70; // 14 fps, la PC objetivo
-const ASPECT = 4 / 3;
+
+const feat = (o: SynthOptions): HandFeatures => computeFeatures(synthHand(o), 0.2)!;
+
+/** mano izquierda (en la imagen espejada, a la izquierda) que hace los gestos del selector */
+const L = { x: 0.7, y: 0.5, hand: "Left" as const };
+/** mano derecha que apunta */
+const R = { x: 0.3, y: 0.5 };
+const CALL = { ...L, pose: "call" as const };
+/** pulgar «detonando»: abajo, contra el costado de los dedos, con el meñique estirado */
+const PRESS = { ...CALL, trigger: 0.15 };
 
 class Harness {
   t = 1000;
-  readonly engine: GestureEngine;
+  readonly sw = new WindowSwitcher();
   readonly log: Action[] = [];
-  state = "";
+  holder = -1;
+  canOpen = true;
+  allowed: (i: number) => boolean = () => true;
 
-  constructor(cfg: Partial<EngineConfig> = {}) {
-    this.engine = new GestureEngine({ windowSwitch: true, ...cfg }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
-    this.log.push(...this.engine.setEnabled(true));
-  }
-
-  hand(o: SynthOptions | null, n = 1): Action[] {
+  hands(list: SynthOptions[], n = 1): Action[] {
     const out: Action[] = [];
     for (let i = 0; i < n; i++) {
       this.t += FRAME_MS;
-      const r = this.engine.update(o ? synthHand(o) : null, this.t);
+      const r = this.sw.update(list.map(feat), this.t, this.allowed, this.canOpen);
       out.push(...r.actions);
-      this.state = r.state;
+      this.holder = r.holder;
     }
     this.log.push(...out);
     return out;
   }
 }
 
-const CENTER = { x: 0.5, y: 0.5 };
-const CALL = { ...CENTER, pose: "call" as const };
-const kinds = (a: Action[]) => a.map((x) => (x.type === "switcherStep" ? `step:${x.dir}` : x.type === "switcherClose" ? `close:${x.accept}` : x.type));
-const switcherOnly = (a: Action[]) => kinds(a).filter((k) => k.startsWith("switcher") || k.startsWith("step") || k.startsWith("close"));
+const kinds = (a: Action[]) =>
+  a.map((x) => (x.type === "switcherStep" ? `step:${x.dir}` : x.type === "switcherClose" ? `close:${x.accept}` : x.type));
 
-/** desplazamiento en x de la imagen (sin espejar) para `steps` ventanas */
-function dxFor(steps: number): number {
-  const f = computeFeatures(synthHand(CALL), 0.2)!;
-  return (steps * STEP_PALMS * f.palmLength) / ASPECT;
-}
-
-describe("pose «llamame» 🤙", () => {
+describe("pose «llamame» 🤙 y toque del pulgar", () => {
   it("se reconoce, también con la mano algo girada, y no se confunde con las otras", () => {
-    const is = (o: SynthOptions) => computeFeatures(synthHand(o), 0.2)!.callPose;
+    const is = (o: SynthOptions) => feat(o).callPose;
     expect(is(CALL)).toBe(true);
     expect(is({ ...CALL, yaw: 20 })).toBe(true);
     expect(is({ ...CALL, roll: -15 })).toBe(true);
-    for (const pose of ["point", "open", "fist", "L"] as const) expect(is({ ...CENTER, pose })).toBe(false);
+    for (const pose of ["point", "open", "fist", "L", "claw"] as const) expect(is({ ...L, pose })).toBe(false);
+  });
+
+  it("con el pulgar abajo sigue siendo la pose del meñique (el selector no se suelta)", () => {
+    const f = feat(PRESS);
+    expect(f.callPose).toBe(false);
+    expect(f.pinkyPose).toBe(true);
+    expect(f.fist).toBe(false);
   });
 });
 
 describe("cambiar de ventana", () => {
-  it("apagado por defecto: la pose no hace nada", () => {
-    const h = new Harness({ windowSwitch: false });
-    h.hand(CENTER, 4);
-    expect(switcherOnly(h.hand(CALL, 10))).toEqual([]);
-  });
-
-  it("sostener abre el selector una vez, el cursor no se mueve y abrir la mano elige", () => {
+  it("sostener abre el selector una vez y abrir la mano elige", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    const open = h.hand(CALL, 6);
-    expect(switcherOnly(open)).toEqual(["switcherOpen"]);
-    expect(h.state).toBe("switching");
-    expect(open.filter((a) => a.type === "move")).toEqual([]);
-    const close = h.hand({ ...CENTER, pose: "open" }, 3);
-    expect(switcherOnly(close)).toEqual(["close:true"]);
-    expect(h.state).toBe("pointing");
+    expect(kinds(h.hands([CALL], 6))).toEqual(["switcherOpen"]);
+    expect(h.sw.active).toBe(true);
+    expect(h.holder).toBe(0);
+    expect(kinds(h.hands([{ ...L, pose: "open" }], 3))).toEqual(["close:true"]);
+    expect(h.sw.active).toBe(false);
   });
 
   it("mostrar y soltar enseguida es un Alt + Tab común", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 2);
-    h.hand(CENTER, 3);
-    expect(switcherOnly(h.log)).toEqual(["switcherOpen", "close:true"]);
+    h.hands([CALL], 2);
+    h.hands([L], 3);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "close:true"]);
   });
 
-  it("mover la mano de costado recorre de a una ventana, hacia los dos lados", () => {
+  it("cada toque del pulgar pasa a la ventana siguiente; sostenerlo abajo no repite", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    const d = dxFor(2.2);
-    // la imagen no está espejada: bajar x es mover la mano hacia la derecha de la pantalla
-    for (let i = 1; i <= 8; i++) h.hand({ ...CALL, x: 0.5 - (d * i) / 8 });
-    expect(switcherOnly(h.log).filter((k) => k.startsWith("step"))).toEqual(["step:next", "step:next"]);
-    for (let i = 7; i >= 0; i--) h.hand({ ...CALL, x: 0.5 - (d * i) / 8 });
-    expect(switcherOnly(h.log).filter((k) => k.startsWith("step"))).toEqual([
-      "step:next",
-      "step:next",
-      "step:prev",
-      "step:prev",
-    ]);
+    h.hands([CALL], 3);
+    for (let k = 0; k < 3; k++) {
+      h.hands([PRESS], 3); // abajo varios cuadros: un solo paso
+      h.hands([CALL], 2);
+    }
+    expect(kinds(h.log)).toEqual(["switcherOpen", "step:next", "step:next", "step:next"]);
+    h.hands([{ ...L, pose: "open" }], 3);
+    expect(kinds(h.log).at(-1)).toBe("close:true");
   });
 
-  it("un temblor de la mano no salta de ventana", () => {
+  it("un pulgar a medio bajar (dentro de la histéresis) no suma pasos", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    const d = dxFor(0.6);
-    for (let i = 0; i < 20; i++) h.hand({ ...CALL, x: 0.5 + (i % 2 ? d : -d) });
-    expect(switcherOnly(h.log).filter((k) => k.startsWith("step"))).toEqual([]);
+    h.hands([CALL], 3);
+    h.hands([PRESS], 2);
+    for (let i = 0; i < 10; i++) h.hands([{ ...CALL, trigger: i % 2 ? 0.4 : 0.55 }]);
+    expect(kinds(h.log).filter((k) => k.startsWith("step"))).toEqual(["step:next"]);
   });
 
-  it("cerrar el puño cancela, y ese puño no arranca un scroll", () => {
+  it("mover la mano de costado ya no recorre ventanas", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    const out = h.hand({ ...CENTER, pose: "fist" }, 12);
-    expect(switcherOnly(out)).toEqual(["close:false"]);
-    expect(h.state).not.toBe("scrolling");
-    expect(out.filter((a) => a.type === "scroll" || a.type === "hscroll")).toEqual([]);
+    h.hands([CALL], 3);
+    for (let i = 1; i <= 10; i++) h.hands([{ ...CALL, x: 0.7 - i * 0.02 }]);
+    expect(kinds(h.log)).toEqual(["switcherOpen"]);
   });
 
-  it("si se pierde la mano, cancela (nunca queda Alt apretado)", () => {
+  it("cerrar el puño cancela", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    expect(switcherOnly(h.hand(null, 6))).toEqual(["close:false"]);
+    h.hands([CALL], 3);
+    expect(kinds(h.hands([{ ...L, pose: "fist" }], 4))).toEqual(["close:false"]);
   });
 
-  it("al pausar el control con el selector abierto, cancela", () => {
+  it("con el selector abierto por una mano, la otra queda libre para apuntar", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    expect(switcherOnly(h.engine.setEnabled(false))).toEqual(["close:false"]);
+    h.hands([R, CALL], 3);
+    expect(h.sw.active).toBe(true);
+    expect(h.holder).toBe(1);
+    // la otra mano se mueve y hasta cambia de orden en la lista de MediaPipe: se sigue a la de 🤙
+    for (let i = 0; i < 6; i++) h.hands([CALL, { ...R, x: 0.3 + i * 0.01, pinch: i % 2 ? 0.15 : 1.2 }]);
+    expect(h.holder).toBe(0);
+    h.hands([R, PRESS], 2);
+    expect(h.holder).toBe(1);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "step:next"]);
   });
 
-  it("al apagar la opción con el selector abierto, cancela", () => {
+  it("commit() elige y suelta Alt; con la pose todavía puesta no se reabre", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    h.engine.setConfig({ windowSwitch: false });
-    expect(switcherOnly(h.hand(CALL))).toEqual(["close:false"]);
-    expect(h.state).toBe("pointing");
+    h.hands([R, CALL], 3);
+    expect(kinds(h.sw.commit())).toEqual(["close:true"]);
+    expect(h.sw.commit()).toEqual([]);
+    h.hands([R, CALL], 5);
+    expect(h.sw.active).toBe(false);
   });
 
-  it("abierto y quieto mucho tiempo se cancela solo, y no se reabre hasta soltar la pose", () => {
+  it("la pose en la mano que apunta también abre", () => {
     const h = new Harness();
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    h.hand(CALL, Math.ceil(IDLE_CANCEL_MS / FRAME_MS) + 3);
-    expect(switcherOnly(h.log)).toEqual(["switcherOpen", "close:false"]);
-    h.hand(CENTER, 3);
-    h.hand(CALL, 3);
-    expect(switcherOnly(h.log)).toEqual(["switcherOpen", "close:false", "switcherOpen"]);
+    h.hands([{ ...R, pose: "call" }, L], 3);
+    expect(h.sw.active).toBe(true);
+    expect(h.holder).toBe(0);
   });
 
-  it("no hace clics mientras está abierto ni se abre en medio de un arrastre", () => {
-    const h = new Harness({ clickMode: "pinch" });
-    h.hand(CENTER, 6);
-    h.hand(CALL, 3);
-    h.hand({ ...CALL, pinch: 0.1 }, 4);
-    expect(h.log.some((a) => a.type === "leftDown")).toBe(false);
-    h.hand({ ...CENTER, pose: "open" }, 3);
+  it("si se pierde la mano del selector, cancela (nunca queda Alt apretado)", () => {
+    const h = new Harness();
+    h.hands([R, CALL], 3);
+    h.hands([R], Math.ceil(LOST_MS / FRAME_MS) + 2);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "close:false"]);
+  });
 
-    const d = new Harness({ clickMode: "pinch" });
-    d.hand({ ...CENTER, pinch: 1.2 }, 6);
-    // la pinza se cierra de a poco, como una mano real
-    for (const p of [0.9, 0.6, 0.35, 0.15]) d.hand({ ...CENTER, pinch: p });
-    d.hand({ ...CENTER, pinch: 0.15 }, 3);
-    expect(d.engine.isButtonDown).toBe(true);
-    d.hand(CALL, 4);
-    expect(switcherOnly(d.log)).toEqual([]);
+  it("cancel() cierra con Esc solo si estaba abierto", () => {
+    const h = new Harness();
+    expect(h.sw.cancel()).toEqual([]);
+    h.hands([CALL], 3);
+    expect(kinds(h.sw.cancel())).toEqual(["close:false"]);
+  });
+
+  it("no se abre con un botón apretado ni con una mano que no está permitida", () => {
+    const h = new Harness();
+    h.canOpen = false;
+    h.hands([CALL], 6);
+    expect(h.log).toEqual([]);
+    h.canOpen = true;
+    h.hands([L], 2);
+    h.allowed = (i) => i === 0; // solo la primera mano puede abrirlo
+    h.hands([R, CALL], 6);
+    expect(h.log).toEqual([]);
+  });
+
+  it("abierto sin toques con una sola mano se cancela solo; no se reabre hasta soltar la pose", () => {
+    const h = new Harness();
+    h.hands([CALL], 3);
+    h.hands([CALL], Math.ceil(IDLE_CANCEL_MS / FRAME_MS) + 3);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "close:false"]);
+    h.hands([CALL], 5);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "close:false"]);
+    h.hands([L], 2);
+    h.hands([CALL], 3);
+    expect(kinds(h.log)).toEqual(["switcherOpen", "close:false", "switcherOpen"]);
+  });
+
+  it("con la otra mano a la vista no se cancela por inactividad (está apuntando)", () => {
+    const h = new Harness();
+    h.hands([R, CALL], 3);
+    h.hands([R, CALL], Math.ceil(IDLE_CANCEL_MS / FRAME_MS) + 3);
+    expect(h.sw.active).toBe(true);
   });
 });
