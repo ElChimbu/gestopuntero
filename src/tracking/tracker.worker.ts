@@ -11,6 +11,7 @@ import { GestureEngine } from "../engine/gestureEngine";
 import { chooseControlHand, type ControlHandPref } from "../engine/handSelect";
 import { HandLock } from "../engine/handLock";
 import { AdminFace } from "./adminFace";
+import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
 import type { FromWorker, HandDebug, HandLockInfo, ToWorker } from "./protocol";
@@ -55,6 +56,8 @@ const lock = new HandLock();
 let handLock = false;
 const admin = new AdminFace();
 let faceModelUrl: string | null = null;
+/** grabador de muestras activo */
+let recording = false;
 /** carga el modelo de caras recién cuando se va a usar */
 function syncAdminFace() {
   if (!fileset || !currentDelegate) return;
@@ -158,6 +161,7 @@ function emptyResult(actions: Action[]): FromWorker {
     frameStatus: "",
     metrics: null,
     lock: null,
+    raw: null,
   };
 }
 
@@ -228,6 +232,8 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   scheduler.report(which, count, t);
   doze.report(count > 0, t);
   const feats: HandFeatures[] = [];
+  /** índice en el resultado de MediaPipe de cada mano de `feats` */
+  const src: number[] = [];
   for (let i = 0; i < count; i++) {
     const f = computeFeatures(
       {
@@ -238,7 +244,10 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       },
       engine.config.tipWeight,
     );
-    if (f) feats.push(f);
+    if (f) {
+      feats.push(f);
+      src.push(i);
+    }
   }
 
   // Con la mano fija y el control activo, solo manda la mano reclamada; en pausa (vista previa,
@@ -303,6 +312,22 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       });
     }
   }
+  // Grabador de muestras: los 21 puntos crudos (imagen sin espejar y en metros) de la mano que controla.
+  let raw: RawHand | null = null;
+  if (recording && control) {
+    const k = src[ci];
+    const flat = (pts: { x: number; y: number; z: number }[]) => {
+      const a = new Float32Array(pts.length * 3);
+      for (let i = 0; i < pts.length; i++) {
+        a[i * 3] = pts[i].x;
+        a[i * 3 + 1] = pts[i].y;
+        a[i * 3 + 2] = pts[i].z;
+      }
+      return a;
+    };
+    const world = res.worldLandmarks?.[k];
+    raw = { lm: flat(res.landmarks[k]), world: world ? flat(world) : null, handedness: control.handedness, aspect };
+  }
   post(
     {
       type: "result",
@@ -325,8 +350,9 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
         ? { pinch: control.pinchRatio, palm: control.palmLength, cx: control.palmCenter.x, cy: control.palmCenter.y }
         : null,
       lock: lockInfo,
+      raw,
     },
-    landmarks ? [landmarks.buffer] : [],
+    [...(landmarks ? [landmarks.buffer] : []), ...(raw ? [raw.lm.buffer, ...(raw.world ? [raw.world.buffer] : [])] : [])],
   );
 }
 
@@ -488,6 +514,9 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case "init":
       faceModelUrl = msg.faceModelUrl;
       void init(msg.wasmBase, msg.modelUrl, msg.delegates, msg.numHands);
+      break;
+    case "record":
+      recording = msg.on;
       break;
     case "faceEnroll":
       if (msg.on) {

@@ -6,6 +6,7 @@ import type { PrecisionResult } from "../tracking/practice";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
 import { appName, type AppProfile } from "../tracking/appProfiles";
 import { MATCH_MAX } from "../engine/faceId";
+import { POSES, type PoseLabel, type RuleLabel } from "../tracking/recorder";
 import { Preview } from "./Preview";
 
 function useStore(): PipelineState {
@@ -136,6 +137,105 @@ function PrecisionResultView({
 }
 
 /** Práctica guiada: un paso a la vez, con lo que ve el motor en vivo. */
+const POSE_TITLE: Record<RuleLabel, string> = {
+  ...(Object.fromEntries(POSES.map((p) => [p.id, p.title])) as Record<PoseLabel, string>),
+  other: "nada reconocible",
+};
+
+/** Grabador de muestras: guía pose por pose y después muestra cómo las leen las reglas actuales. */
+function RecorderPanel({ s }: { s: PipelineState }) {
+  const r = s.recording;
+  const res = s.recordResult;
+  return (
+    <section className="card practice">
+      <div className="card-head">
+        <h2>Grabar muestras de gestos</h2>
+        <span className="muted small">El mouse no se mueve · se guardan solo coordenadas, nunca imagen</span>
+      </div>
+      {r ? (
+        <>
+          <div className="practice-current">
+            <span className="muted small">
+              Pose {r.index + 1} de {r.total} · {r.phase === "prep" ? "preparate" : "grabando"}
+            </span>
+            <strong>{r.pose.title}</strong>
+            <p>{r.pose.instruction}</p>
+            <p className="muted small">
+              {r.phase === "prep"
+                ? "Poné la mano en posición; en un momento empieza a grabar."
+                : r.handVisible
+                  ? "Sostenela y mové la mano despacio: un poco a los costados, más cerca y más lejos, girándola apenas."
+                  : "No veo tu mano: ponela frente a la cámara (el tiempo no corre sin mano)."}
+            </p>
+            <div className="practice-bar">
+              <div style={{ width: `${Math.round(r.progress * 100)}%` }} />
+            </div>
+          </div>
+          <div className="row">
+            <button className="btn btn-ghost" onClick={() => pipeline.skipRecordingPose()}>
+              Saltear esta pose
+            </button>
+            <button className="btn btn-ghost" onClick={() => pipeline.stopRecording()}>
+              Cancelar
+            </button>
+          </div>
+        </>
+      ) : res ? (
+        <>
+          <div className="practice-current">
+            <strong>Listo: {res.samples} cuadros grabados.</strong>
+            <p className="muted small">
+              Cuántos cuadros de cada pose reconocen las reglas actuales (sin tiempos ni histéresis, así que es una
+              aproximación). Lo bajo es lo que un modelo entrenado con tus muestras podría mejorar.
+            </p>
+          </div>
+          <table className="pose-scores">
+            <thead>
+              <tr>
+                <th>Pose</th>
+                <th>Reconocida</th>
+                <th>La confunde con</th>
+              </tr>
+            </thead>
+            <tbody>
+              {res.scores.map((p) => (
+                <tr key={p.label} className={p.hit < 0.8 ? "low" : undefined}>
+                  <td>{POSE_TITLE[p.label]}</td>
+                  <td>
+                    {Math.round(p.hit * 100)} % <span className="muted small">({p.frames})</span>
+                  </td>
+                  <td className="muted">
+                    {p.confused && p.confusedShare >= 0.05
+                      ? `${POSE_TITLE[p.confused]} (${Math.round(p.confusedShare * 100)} %)`
+                      : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {res.savedPath && <p className="ok small">Guardado en {res.savedPath}</p>}
+          {res.error && <p className="warn small">{res.error}</p>}
+          <div className="row">
+            {!res.savedPath && (
+              <button className="btn" onClick={() => void pipeline.saveRecording()}>
+                Guardar muestras
+              </button>
+            )}
+            {res.savedPath && (
+              <button className="btn btn-ghost" onClick={() => pipeline.openSamplesFolder()}>
+                Abrir carpeta
+              </button>
+            )}
+            <button className="btn btn-ghost" onClick={() => pipeline.dismissRecordResult()}>
+              {res.savedPath ? "Cerrar" : "Descartar"}
+            </button>
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 function PracticePanel({ s }: { s: PipelineState }) {
   const p = s.practice!;
   const cur = p.steps[p.index];
@@ -506,6 +606,8 @@ export function App() {
 
           {s.practice ? (
             <PracticePanel s={s} />
+          ) : s.recording || s.recordResult ? (
+            <RecorderPanel s={s} />
           ) : (
           <section className="card gestures-card">
             <div className="card-head">
@@ -525,6 +627,14 @@ export function App() {
                   title="Mide cuánto se corre el cursor al hacer clic con tu gesto"
                 >
                   Probar precisión
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => void pipeline.startRecording()}
+                  disabled={s.camera !== "running" || s.model !== "ready"}
+                  title="Graba los puntos de tu mano en cada gesto (sin imagen) y mide cuáles reconoce peor"
+                >
+                  Grabar muestras
                 </button>
               </div>
             </div>

@@ -190,6 +190,25 @@ export const native = {
     return isTauri ? tauriInvoke("get_diagnostics") : Promise.resolve(null);
   },
 
+  /**
+   * Guarda las muestras del grabador en Documentos\GestoPuntero\muestras y devuelve la ruta.
+   * Fuera de Tauri (desarrollo en el navegador) las descarga como archivo.
+   */
+  async saveSamples(name: string, json: string): Promise<string> {
+    if (isTauri) return tauriInvoke<string>("save_samples", { name, json });
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return `${name}.json (descargas del navegador)`;
+  },
+
+  openSamplesFolder(): Promise<void> {
+    return isTauri ? tauriInvoke("open_samples_folder") : Promise.resolve();
+  },
+
   onControlState(cb: (e: ControlStateEvent) => void): Promise<Unlisten> {
     if (!isTauri) {
       const h = (e: Event) => cb((e as CustomEvent<ControlStateEvent>).detail);

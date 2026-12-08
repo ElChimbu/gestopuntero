@@ -444,6 +444,49 @@ async fn get_diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, Stri
     Ok(Diagnostics { stats, batches_per_sec: bps, uptime_sec: state.started.elapsed().as_secs_f64() })
 }
 
+/// Carpeta de las muestras de gestos: Documentos\GestoPuntero\muestras.
+fn samples_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .document_dir()
+        .map(|d| d.join("GestoPuntero").join("muestras"))
+        .map_err(|e| format!("no se encontró la carpeta Documentos: {e}"))
+}
+
+/// Tope del archivo de muestras (una grabación completa pesa ~0,5 MB).
+const SAMPLES_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// Guarda las muestras del grabador (solo coordenadas de la mano, nunca imagen) y devuelve la ruta.
+#[tauri::command]
+async fn save_samples(name: String, json: String, app: AppHandle) -> Result<String, String> {
+    // el nombre viene armado por la app, pero igual se limpia: nada de rutas ni caracteres raros
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if safe.is_empty() {
+        return Err("nombre de archivo inválido".into());
+    }
+    if json.len() > SAMPLES_MAX_BYTES {
+        return Err("las muestras son demasiado grandes".into());
+    }
+    let dir = samples_dir(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+    let path = dir.join(format!("{safe}.json"));
+    std::fs::write(&path, json).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Abre la carpeta de muestras en el Explorador.
+#[tauri::command]
+fn open_samples_folder(app: AppHandle) -> Result<(), String> {
+    let dir = samples_dir(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // ───────────────────────────── arranque ─────────────────────────────
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -671,6 +714,8 @@ pub fn run() {
             quit_app,
             log_diagnostic,
             get_diagnostics,
+            save_samples,
+            open_samples_folder,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

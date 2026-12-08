@@ -897,3 +897,22 @@ select {
 .admin-face .btn {
   align-self: flex-start;
 }
+
+/* resultado del grabador de muestras */
+.pose-scores {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.pose-scores th,
+.pose-scores td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pose-scores tr.low td:first-child,
+.pose-scores tr.low td:nth-child(2) {
+  color: var(--warn);
+}

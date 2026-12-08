@@ -8,6 +8,7 @@ import type {
 } from "../engine/types";
 import type { FaceTemplate } from "../engine/faceId";
 import type { HandLockState } from "../engine/handLock";
+import type { RawHand } from "./recorder";
 import type { TwoHandConfig, TwoHandEvent } from "../engine/twoHands";
 
 export type ControlHand = "auto" | Handedness;
@@ -47,6 +48,8 @@ export type ToWorker =
     }
   /** empezar (o cancelar) el registro de la cara del admin */
   | { type: "faceEnroll"; on: boolean }
+  /** grabador de muestras: mandar los puntos crudos de la mano que controla */
+  | { type: "record"; on: boolean }
   | { type: "stream"; readable: ReadableStream<VideoFrame> }
   | { type: "track"; track: MediaStreamTrack }
   | { type: "bitmap"; bitmap: ImageBitmap }
@@ -88,6 +91,8 @@ export interface FrameResult {
   metrics: HandMetrics | null;
   /** mano fija */
   lock: HandLockInfo | null;
+  /** puntos crudos de la mano que controla, solo con el grabador de muestras activo */
+  raw: RawHand | null;
 }
 
 export interface HandMetrics {

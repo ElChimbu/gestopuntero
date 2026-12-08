@@ -9,7 +9,16 @@
 
 import { layoutFromPixels } from "../engine/screens";
 import type { Action, CalibrationRect, EngineState, ScreenLayout, Vec2 } from "../engine/types";
-import { DEFAULT_CALIBRATION, SINGLE_SCREEN } from "../engine/types";
+import { DEFAULT_CALIBRATION, DEFAULT_CONFIG, SINGLE_SCREEN } from "../engine/types";
+import {
+  evaluateSamples,
+  RecorderSession,
+  samplesFileName,
+  type PoseScore,
+  type RawHand,
+  type RecorderView,
+  type SampleSet,
+} from "./recorder";
 import { isTauri, native, type HotkeyOption, type HotkeyStatus, type HudMessage, type MonitorInfo } from "../native/bridge";
 import {
   addProfile,
@@ -116,6 +125,15 @@ export interface PipelineState {
   calibTarget: ProfileId;
   quality: QualityIssue[];
   practice: PracticeView | null;
+  /** grabador de muestras en curso */
+  recording: RecorderView | null;
+  /** resultado de la última grabación: cómo leen las reglas actuales cada pose */
+  recordResult: {
+    samples: number;
+    scores: PoseScore[];
+    savedPath: string | null;
+    error: string | null;
+  } | null;
   calibPhase: CalibrationPhase;
   calibProgress: number;
   calibMessage: string;
@@ -168,6 +186,9 @@ class Pipeline {
   /** plantilla numérica de la cara del admin (sin imagen), guardada en este equipo */
   private adminFace: FaceTemplate | null = loadAdminFace();
   private lastDeniedHud = -Infinity;
+  private recorder: RecorderSession | null = null;
+  /** última grabación terminada (para guardarla), solo en memoria hasta que se guarde */
+  private recordedSet: SampleSet | null = null;
   private worker: Worker | null = null;
   private readonly camera = new Camera({
     send: (msg, transfer) => this.send(msg, transfer),
@@ -240,6 +261,8 @@ class Pipeline {
       ...this.calib.view(),
       quality: [],
       practice: null,
+      recording: null,
+      recordResult: null,
       hotkey: null,
       hotkeyOptions: [],
       platformSupported: false,
@@ -460,6 +483,8 @@ class Pipeline {
 
   private applyEnabled(on: boolean) {
     if (on && this.practiceSession) this.stopPractice();
+    // la grabación de muestras no mueve el mouse: activar el control la corta (lo grabado se descarta)
+    if (on && this.recorder) this.stopRecording();
     this.store.set({ enabled: on });
     this.syncWorkerEnabled();
     void this.syncAudio();
@@ -835,6 +860,7 @@ class Pipeline {
         break;
       case "ready":
         this.store.set({ model: "ready", delegate: msg.delegate, modelError: null });
+        if (this.recorder) this.send({ type: "record", on: true });
         this.maybeAutoEnable();
         void native.logDiagnostic(`modelo listo (${msg.delegate})`);
         break;
@@ -883,6 +909,7 @@ class Pipeline {
     live.updatedAt = t;
     this.syncDwell(r.dwell);
     this.feedMiniCam(r, t);
+    this.feedRecorder(r.raw, t);
     this.store.set({
       engineState: r.state,
       handVisible: r.handVisible,
@@ -1003,6 +1030,101 @@ class Pipeline {
     this.syncWorkerEnabled();
     this.publishPractice(performance.now());
     void this.syncAudio();
+  }
+
+  // ─────────────────────────── grabador de muestras ───────────────────────────
+
+  /** Graba los puntos de la mano en cada pose (solo coordenadas). El control queda en pausa. */
+  async startRecording() {
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+    const t = performance.now();
+    this.recorder = new RecorderSession(t);
+    this.recordedSet = null;
+    this.store.set({ recording: this.recorder.view(t), recordResult: null });
+    this.send({ type: "record", on: true });
+  }
+
+  skipRecordingPose() {
+    const t = performance.now();
+    this.recorder?.skip(t);
+    this.publishRecording(t);
+  }
+
+  /** Corta la grabación sin evaluar ni guardar. */
+  stopRecording() {
+    if (!this.recorder) return;
+    this.recorder = null;
+    this.send({ type: "record", on: false });
+    this.store.set({ recording: null });
+  }
+
+  private feedRecorder(raw: RawHand | null, t: number) {
+    if (!this.recorder) return;
+    this.recorder.frame(raw, t);
+    this.publishRecording(t);
+  }
+
+  private publishRecording(t: number) {
+    const rec = this.recorder;
+    if (!rec) return;
+    if (rec.done) {
+      this.finishRecording();
+      return;
+    }
+    const v = rec.view(t);
+    v.progress = Math.round(v.progress * 20) / 20;
+    const prev = this.store.get().recording;
+    if (
+      !prev ||
+      prev.index !== v.index ||
+      prev.phase !== v.phase ||
+      prev.progress !== v.progress ||
+      prev.handVisible !== v.handVisible
+    )
+      this.store.set({ recording: v });
+  }
+
+  private finishRecording() {
+    const rec = this.recorder;
+    if (!rec) return;
+    this.recorder = null;
+    this.send({ type: "record", on: false });
+    const st = this.settings;
+    const set = rec.dataset({
+      tipWeight: st.tipWeight,
+      pinchClose: pinchThresholds(st.pinchClose).close,
+      triggerClose: DEFAULT_CONFIG.triggerCloseRatio,
+    });
+    this.recordedSet = set;
+    this.store.set({
+      recording: null,
+      recordResult: { samples: set.samples.length, scores: evaluateSamples(set), savedPath: null, error: null },
+    });
+    void native.logDiagnostic(`muestras: ${set.samples.length} cuadros grabados`);
+  }
+
+  /** Guarda la última grabación en Documentos\GestoPuntero\muestras. */
+  async saveRecording() {
+    const set = this.recordedSet;
+    const res = this.store.get().recordResult;
+    if (!set || !res) return;
+    try {
+      const path = await native.saveSamples(samplesFileName(), JSON.stringify(set));
+      this.store.set({ recordResult: { ...res, savedPath: path, error: null } });
+    } catch (e) {
+      this.store.set({ recordResult: { ...res, error: `No se pudieron guardar las muestras: ${String(e)}` } });
+    }
+  }
+
+  openSamplesFolder() {
+    void native.openSamplesFolder();
+  }
+
+  dismissRecordResult() {
+    this.recordedSet = null;
+    this.store.set({ recordResult: null });
   }
 
   skipPracticeStep() {
