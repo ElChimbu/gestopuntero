@@ -68,7 +68,7 @@ npm run app:dev        # copia WASM + modelo a public/ y abre la app con recarga
 npm run app:build
 ```
 
-Genera `src-tauri\target\release\bundle\nsis\GestoPuntero_0.3.0_x64-setup.exe` (instalación por usuario, sin permisos de administrador). Los modelos `hand_landmarker.task` y `face_landmarker.task` (este último solo para reconocer al admin, ~3,7 MB) y los archivos WASM de MediaPipe quedan embebidos en el ejecutable: la app instalada funciona sin conexión. `npm run assets` descarga los modelos oficiales la primera vez (o tomalos de `HAND_MODEL_PATH` y `FACE_MODEL_PATH`).
+Genera `src-tauri\target\release\bundle\nsis\GestoPuntero_0.4.0_x64-setup.exe` (instalación por usuario, sin permisos de administrador). Los modelos `hand_landmarker.task` y `face_landmarker.task` (este último solo para reconocer al admin, ~3,7 MB) y los archivos WASM de MediaPipe quedan embebidos en el ejecutable: la app instalada funciona sin conexión. `npm run assets` descarga los modelos oficiales la primera vez (o tomalos de `HAND_MODEL_PATH` y `FACE_MODEL_PATH`).
 
 El workflow `.github/workflows/windows.yml` corre en `windows-latest` en cada push y pull request: tipos de TypeScript, pruebas del motor, pruebas y Clippy (sin advertencias) de Rust, y el instalador, que publica como artefacto.
 
