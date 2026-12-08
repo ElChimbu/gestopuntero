@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "gestopuntero"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "input-exec",
  "serde",
@@ -1324,6 +1324,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 
