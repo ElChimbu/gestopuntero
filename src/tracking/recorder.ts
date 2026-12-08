@@ -6,7 +6,7 @@
 import { computeFeatures, type HandFeatures } from "../engine/features";
 import type { Handedness, Vec3 } from "../engine/types";
 
-export type PoseLabel = "point" | "open" | "fist" | "pinch" | "middleTap" | "ringTap" | "pistol" | "trigger" | "v";
+export type PoseLabel = "point" | "open" | "fist" | "pinch" | "middleTap" | "ringTap" | "pistol" | "trigger" | "v" | "call" | "claw";
 
 export interface PoseStep {
   id: PoseLabel;
@@ -24,6 +24,8 @@ export const POSES: readonly PoseStep[] = [
   { id: "pistol", title: "Pistola cargada", instruction: "Índice apuntando y pulgar levantado, como una pistola." },
   { id: "trigger", title: "Gatillo abajo", instruction: "Como la pistola, pero con el pulgar bajado contra el costado del índice." },
   { id: "v", title: "V", instruction: "Índice y medio extendidos en «V», anular y meñique cerrados." },
+  { id: "call", title: "Llamame 🤙", instruction: "Pulgar y meñique estirados, los otros tres dedos cerrados (cambiar de ventana)." },
+  { id: "claw", title: "Garra", instruction: "Dedos curvados a medias y separados del pulgar, como agarrando una perilla grande (volumen)." },
 ];
 
 /** tiempo para acomodar la mano antes de grabar cada pose */
@@ -182,13 +184,15 @@ export type RuleLabel = PoseLabel | "other";
 
 /**
  * Aproximación de cómo leen las reglas del motor una postura quieta (sin tiempos ni histéresis):
- * la misma prioridad que usa el motor (puño, pinzas, «V», «L», apuntar, palma).
+ * la misma prioridad que usa el motor (puño, pinzas, «llamame», «V», «L», apuntar, palma).
  */
 export function ruleLabel(f: HandFeatures, th: { pinchClose: number; triggerClose: number }): RuleLabel {
   if (f.fist) return "fist";
   if (f.pinchRatio < th.pinchClose) return "pinch";
   if (f.middlePinchRatio < th.pinchClose) return "middleTap";
   if (f.ringPinchRatio < th.pinchClose) return "ringTap";
+  if (f.callPose) return "call";
+  if (f.clawPose) return "claw";
   if (f.vPose) return "v";
   if (f.lPose) return "pistol";
   if (f.indexExtended && !f.middleExtended && !f.ringExtended && !f.pinkyExtended)

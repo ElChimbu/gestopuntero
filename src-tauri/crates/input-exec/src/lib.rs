@@ -9,6 +9,8 @@
 //!   un perro guardián lo libera.
 //! * Pausar, liberar o cerrar el ejecutor suelta cualquier botón presionado.
 //! * Si el usuario toca el mouse físico, la mano cede el control unos instantes.
+//! * Alt apretado por el selector de ventanas se trata como un botón: pausar, liberar, cerrar,
+//!   el perro guardián o el mouse físico lo cancelan (Esc y soltar Alt).
 //!
 //! Las acciones de sistema (multimedia, pantalla completa) no son eventos de mouse: se
 //! entregan en orden a un manejador externo.
@@ -22,7 +24,7 @@ mod win32;
 
 pub use executor::{Executor, ExecutorConfig, ExecutorHooks, ExecutorNotice, ExecutorStats, StatsSnapshot};
 pub use physical::{PhysicalActivity, PhysicalFilter};
-pub use plan::{plan_batch, InputEvent, Planned, Shortcut};
+pub use plan::{plan_batch, plan_batch_held, Held, InputEvent, Planned, Shortcut, SwitcherKey};
 
 #[cfg(windows)]
 pub use win32::SendInputInjector;
@@ -48,6 +50,22 @@ pub enum Action {
     Zoom { steps: i32 },
     /// deslizar con dos dedos: la mano fue hacia `dir` (ya en el sentido de la pantalla)
     Swipe { dir: SwipeDir, target: SwipeTarget },
+    /// cambiar de ventana: aprieta Alt (queda apretado) + Tab
+    SwitcherOpen,
+    /// con el selector abierto: Tab (siguiente) o Mayús + Tab (anterior)
+    SwitcherStep { dir: SwitcherDir },
+    /// suelta Alt: `accept` elige la ventana marcada; si no, Esc (cancela) y suelta Alt
+    SwitcherClose { accept: bool },
+    /// volumen general de Windows: pasos de 2 % (positivo sube)
+    Volume { steps: i32 },
+}
+
+/// Hacia dónde se mueve la marca en el selector de ventanas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SwitcherDir {
+    Next,
+    Prev,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +92,8 @@ pub enum SwipeTarget {
 pub enum SystemAction {
     MediaToggle,
     FullscreenToggle,
+    /// volumen general: pasos de 2 % (positivo sube)
+    Volume(i32),
 }
 
 /// Destino de los eventos. En Windows es `SendInputInjector`; en pruebas, un registro en memoria.

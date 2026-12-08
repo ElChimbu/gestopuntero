@@ -30,6 +30,10 @@ export interface Settings {
   zoom: boolean;
   /** deslizar con dos dedos (apagado por defecto; una config vieja sin el campo queda apagada) */
   swipe: boolean;
+  /** cambiar de ventana con la pose «llamame» 🤙 (apagado por defecto; una config vieja queda apagada) */
+  windowSwitch: boolean;
+  /** volumen con la perilla (garra + girar la mano); apagado por defecto */
+  volumeKnob: boolean;
   swipeTarget: SwipeTarget;
   /** clic por permanencia (dejar el cursor quieto) */
   dwellClick: boolean;
@@ -75,6 +79,8 @@ export const DEFAULT_SETTINGS: Settings = {
   frame: true,
   zoom: true,
   swipe: false,
+  windowSwitch: false,
+  volumeKnob: false,
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,

@@ -36,7 +36,11 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
         ? "Arrastrando"
         : s.engineState === "scrolling"
           ? "Desplazando con el puño"
-          : s.hands > 1
+          : s.engineState === "switching"
+            ? "Cambiando de ventana (🤙)"
+            : s.engineState === "knob"
+              ? "Perilla de volumen: girá la mano"
+              : s.hands > 1
             ? "Apuntando · dos manos a la vista"
             : "Apuntando";
   return { label: "Control activo", tone: "active", detail };
@@ -866,6 +870,14 @@ export function App() {
             </Toggle>
             <Toggle k="rightClick" s={s}>
               Clic derecho: pulgar + anular
+            </Toggle>
+            <Toggle k="windowSwitch" s={s}>
+              Cambiar de ventana: 🤙 (pulgar y meñique) abre Alt + Tab, mover la mano de costado recorre, abrir la mano
+              elige y el puño cancela
+            </Toggle>
+            <Toggle k="volumeKnob" s={s}>
+              Perilla de volumen: la «garra» (dedos curvados como agarrando una perilla) quieta medio segundo la
+              desbloquea; girá la mano para subir (horario) o bajar, y abrila para soltar
             </Toggle>
             <Toggle k="swipe" s={s}>
               Deslizar: índice y medio extendidos y mover la mano rápido de costado

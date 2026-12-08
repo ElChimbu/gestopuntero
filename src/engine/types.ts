@@ -50,7 +50,15 @@ export type Action =
   /** Ctrl + rueda: steps > 0 acerca, < 0 aleja (un paso = una muesca) */
   | { type: "zoom"; steps: number }
   /** deslizar con dos dedos: la mano fue hacia `dir` (en el sentido de la pantalla) */
-  | { type: "swipe"; dir: "left" | "right"; target: SwipeTarget };
+  | { type: "swipe"; dir: "left" | "right"; target: SwipeTarget }
+  /** cambiar de ventana: aprieta Alt (y lo deja apretado) + Tab */
+  | { type: "switcherOpen" }
+  /** con el selector abierto: Tab (siguiente) o Mayús + Tab (anterior) */
+  | { type: "switcherStep"; dir: "next" | "prev" }
+  /** suelta Alt: `accept` elige la ventana marcada; si no, Esc (cancela) y suelta Alt */
+  | { type: "switcherClose"; accept: boolean }
+  /** volumen general de Windows: pasos de 2 % (positivo sube) */
+  | { type: "volume"; steps: number };
 
 /** Qué cambia el gesto de deslizar: pestañas, escritorios virtuales o atrás/adelante. */
 export type SwipeTarget = "tabs" | "desktops" | "history";
@@ -61,7 +69,11 @@ export type EngineState =
   | "pointing"
   | "pinching"
   | "dragging"
-  | "scrolling";
+  | "scrolling"
+  /** selector de ventanas abierto (🤙): cursor quieto, sin clics */
+  | "switching"
+  /** perilla de volumen agarrada: cursor quieto, sin clics */
+  | "knob";
 
 /** Rectángulo de alcance cómodo en coordenadas de imagen ESPEJADA (0..1). */
 export interface CalibrationRect {
@@ -164,6 +176,10 @@ export interface EngineConfig {
   dwellRadius: number;
   /** precisión al mover lento: con la mano lenta el cursor recorre menos que la mano */
   precisionGain: boolean;
+  /** cambiar de ventana con la pose «llamame» 🤙 (Alt + Tab) */
+  windowSwitch: boolean;
+  /** volumen con la perilla: garra para desbloquear y girar la mano */
+  volumeKnob: boolean;
 }
 
 export const DEFAULT_CONFIG: EngineConfig = {
@@ -201,6 +217,8 @@ export const DEFAULT_CONFIG: EngineConfig = {
   dwellMs: 900,
   dwellRadius: 0.015,
   precisionGain: false,
+  windowSwitch: false,
+  volumeKnob: false,
 };
 
 export const DEFAULT_CALIBRATION: CalibrationRect = {

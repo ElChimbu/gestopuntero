@@ -16,6 +16,8 @@ export type StepId =
   | "right"
   | "fist"
   | "swipe"
+  | "window"
+  | "volume"
   | "clap"
   | "frame"
   | "zoom"
@@ -39,6 +41,8 @@ export interface PracticeOptions {
   clap: boolean;
   frame: boolean;
   swipe?: boolean;
+  windowSwitch?: boolean;
+  volumeKnob?: boolean;
   zoom?: boolean;
   /** practicar solo estos pasos (por ejemplo, solo la prueba de precisión) */
   only?: StepId[];
@@ -109,6 +113,10 @@ export class PracticeSession {
   private prevState: EngineState = "paused";
   private stepStart: number | null = null;
   private scrolledInFist = false;
+  /** con el selector de ventanas abierto, ya recorrió al menos una ventana */
+  private switchedStep = false;
+  /** con la perilla agarrada, ya giró al menos un paso */
+  private turnedKnob = false;
   private readonly desktopPx: { w: number; h: number };
   private cursors: { t: number; x: number; y: number }[] = [];
   private precisionErrors: number[] = [];
@@ -190,6 +198,24 @@ export class PracticeSession {
         title: "Deslizar",
         instruction: "Extendé el índice y el medio (como una «V») y mové la mano rápido hacia un costado.",
         hint: "Un movimiento corto y rápido, de unos dos anchos de mano. Los otros dedos, cerrados.",
+        needed: 1,
+      },
+      {
+        id: "window",
+        when: !!o.windowSwitch,
+        title: "Cambiar de ventana",
+        instruction:
+          "Hacé 🤙 (pulgar y meñique estirados) y sostenelo: se abre Alt + Tab. Mové la mano de costado para pasar de ventana y abrí la mano para elegir.",
+        hint: "Los otros tres dedos bien cerrados. Mové todo el brazo despacio: cada media palma es una ventana. El puño cancela.",
+        needed: 1,
+      },
+      {
+        id: "volume",
+        when: !!o.volumeKnob,
+        title: "Perilla de volumen",
+        instruction:
+          "Curvá los dedos como agarrando una perilla grande y quedate quieto hasta que se llene el anillo. Girá la mano y después abrila para soltar.",
+        hint: "Dedos a medio cerrar y separados del pulgar (sin tocarlo). Para recorrer más, soltá y volvé a agarrar enseguida, como una perilla real.",
         needed: 1,
       },
       {
@@ -325,6 +351,17 @@ export class PracticeSession {
         break;
       case "swipe":
         if (has("swipe")) this.hit(s);
+        break;
+      case "window":
+        // abrir, recorrer al menos una ventana y elegir (en la práctica nada llega a Windows)
+        if (has("switcherOpen")) this.switchedStep = false;
+        if (has("switcherStep")) this.switchedStep = true;
+        if (this.switchedStep && f.actions.some((a) => a.type === "switcherClose" && a.accept)) this.hit(s);
+        break;
+      case "volume":
+        // agarrar, girar al menos un paso y soltar (en la práctica el volumen no cambia de verdad)
+        if (f.state === "knob" && has("volume")) this.turnedKnob = true;
+        if (this.turnedKnob && this.prevState === "knob" && f.state !== "knob") this.hit(s);
         break;
       case "zoom":
         if (has("zoom")) this.hit(s);

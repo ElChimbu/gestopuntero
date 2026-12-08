@@ -104,6 +104,8 @@ describe("evaluación de las reglas actuales", () => {
         ["fist", { x: 0.5, y: 0.5, pose: "fist" }],
         ["pinch", { x: 0.5, y: 0.5, pinch: 0.1 }],
         ["pistol", { x: 0.5, y: 0.5, pose: "L", trigger: 1.1 }],
+        ["call", { x: 0.5, y: 0.5, pose: "call" }],
+        ["claw", { x: 0.5, y: 0.5, pose: "claw" }],
       ]),
     );
     for (const s of scores) expect([s.label, s.hit]).toEqual([s.label, 1]);

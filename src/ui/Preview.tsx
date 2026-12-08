@@ -217,6 +217,12 @@ export function Preview({ s }: Props) {
           <div className="preview-badge">Cargando modelo de manos…</div>
         )}
         {s.enabled && s.engineState === "scrolling" && <div className="preview-badge right">Scroll con el puño</div>}
+        {s.enabled && s.engineState === "switching" && (
+          <div className="preview-badge right">Ventanas: mové de costado · abrí la mano elige · puño cancela</div>
+        )}
+        {s.enabled && s.engineState === "knob" && (
+          <div className="preview-badge right">Volumen: girá la mano · abrí para soltar</div>
+        )}
         {s.practice && <div className="preview-badge right">Práctica: el mouse no se mueve</div>}
         {s.camera === "running" && s.model === "ready" && s.quality.length > 0 && (
           <ul className="quality">

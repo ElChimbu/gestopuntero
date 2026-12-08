@@ -47,6 +47,15 @@ export interface HandFeatures {
   lPose: boolean;
   /** índice y medio extendidos, anular y meñique cerrados («V» o dos dedos): gesto de deslizar */
   vPose: boolean;
+  /** «llamame» 🤙: pulgar y meñique estirados, índice, medio y anular cerrados (cambiar de ventana) */
+  callPose: boolean;
+  /** «garra»: los cuatro dedos curvados a medias y separados del pulgar, como agarrando una perilla */
+  clawPose: boolean;
+  /**
+   * giro de la mano en la imagen espejada (radianes): ángulo de la línea muñeca → nudillo del
+   * medio respecto de la vertical. Positivo = horario, como lo ve el usuario.
+   */
+  handRoll: number;
   /** dirección del índice en la imagen espejada (unitaria, corrige el aspecto) */
   indexDir: Vec2;
   /** dirección del pulgar en la imagen espejada (unitaria) */
@@ -180,6 +189,32 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     curl.pinky > 0.5 &&
     d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale > 0.6;
 
+  // «Llamame» 🤙: tolerante como la «L» (el pulgar real se abre menos que en una foto), pero con
+  // el índice bien cerrado para no confundirse con la pistola ni con apuntar.
+  const callPose =
+    curl.pinky < 0.4 &&
+    curl.index > 0.5 &&
+    curl.middle > 0.5 &&
+    curl.ring > 0.45 &&
+    thumbStraight &&
+    thumbReach > 0.7;
+
+  // «Garra» (perilla): dedos a medio cerrar, con las puntas lejos de la palma (no es un puño) y el
+  // pulgar enfrentado pero sin tocar el índice (no es una pinza).
+  const fingers = [curl.index, curl.middle, curl.ring, curl.pinky];
+  const tipsOut =
+    (d3(LM.INDEX_TIP, LM.INDEX_MCP) +
+      d3(LM.MIDDLE_TIP, LM.MIDDLE_MCP) +
+      d3(LM.RING_TIP, LM.RING_MCP) +
+      d3(LM.PINKY_TIP, LM.PINKY_MCP)) /
+    (4 * palmScale);
+  const pinchRatio = d3(LM.THUMB_TIP, LM.INDEX_TIP) / palmScale;
+  const clawPose =
+    fingers.every((c) => c > 0.25 && c < 0.78) && tipsOut > 0.6 && pinchRatio > 0.55 && thumbReach > 0.55;
+
+  const up = dir2(LM.WRIST, LM.MIDDLE_MCP);
+  const handRoll = Math.atan2(up.x, -up.y);
+
   return {
     pointer,
     indexMcp,
@@ -187,7 +222,7 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     palmCenter,
     palmLength,
     aspect,
-    pinchRatio: d3(LM.THUMB_TIP, LM.INDEX_TIP) / palmScale,
+    pinchRatio,
     middlePinchRatio: d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale,
     ringPinchRatio: d3(LM.THUMB_TIP, LM.RING_TIP) / palmScale,
     triggerRatio: segmentDist(P[LM.THUMB_TIP], P[LM.INDEX_MCP], P[LM.INDEX_PIP]) / palmScale,
@@ -203,6 +238,9 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     open,
     lPose,
     vPose,
+    callPose,
+    clawPose,
+    handRoll,
     indexDir,
     thumbDir,
     handedness: frame.handedness ?? null,

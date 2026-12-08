@@ -4,12 +4,12 @@ use std::mem::size_of;
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_SHIFT, VK_TAB, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_SHIFT, VK_TAB, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
     MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 
-use crate::{InputEvent, Injector, Shortcut};
+use crate::{InputEvent, Injector, Shortcut, SwitcherKey};
 
 /// Inyector de Windows. Coordenadas absolutas 0..65535 sobre el ESCRITORIO VIRTUAL
 /// (`MOUSEEVENTF_VIRTUALDESK`): cubre todos los monitores, independiente del escalado DPI.
@@ -88,6 +88,20 @@ impl Injector for SendInputInjector {
                     Shortcut::Back => chord(&mut inputs, &[], VK_BROWSER_BACK),
                     Shortcut::Forward => chord(&mut inputs, &[], VK_BROWSER_FORWARD),
                 },
+                // Alt queda apretado entre Open y Accept/Cancel (el ejecutor lleva la cuenta).
+                InputEvent::Switcher(k) => match k {
+                    SwitcherKey::Open => {
+                        inputs.push(key(VK_MENU, false));
+                        chord(&mut inputs, &[], VK_TAB);
+                    }
+                    SwitcherKey::Next => chord(&mut inputs, &[], VK_TAB),
+                    SwitcherKey::Prev => chord(&mut inputs, &[VK_SHIFT], VK_TAB),
+                    SwitcherKey::Accept => inputs.push(key(VK_MENU, true)),
+                    SwitcherKey::Cancel => {
+                        chord(&mut inputs, &[], VK_ESCAPE);
+                        inputs.push(key(VK_MENU, true));
+                    }
+                },
             }
         }
         // Una sola llamada: Windows inserta la secuencia completa sin intercalar otra entrada.
@@ -96,9 +110,13 @@ impl Injector for SendInputInjector {
             Ok(())
         } else {
             // Si se cortó en medio de un atajo, un modificador puede haber quedado apretado.
-            let has_keys = events.iter().any(|e| matches!(e, InputEvent::Keys(_) | InputEvent::CtrlWheel(_)));
+            let has_keys = events
+                .iter()
+                .any(|e| matches!(e, InputEvent::Keys(_) | InputEvent::CtrlWheel(_) | InputEvent::Switcher(_)));
             if has_keys {
-                let ups = [key(VK_CONTROL, true), key(VK_SHIFT, true), key(VK_LWIN, true)];
+                // Alt también: si el selector quedó a medias, soltarlo elige la ventana marcada,
+                // que es mejor que dejar Alt trabado.
+                let ups = [key(VK_CONTROL, true), key(VK_SHIFT, true), key(VK_LWIN, true), key(VK_MENU, true)];
                 unsafe { SendInput(ups.len() as u32, ups.as_ptr(), size_of::<INPUT>() as i32) };
             }
             Err(format!(

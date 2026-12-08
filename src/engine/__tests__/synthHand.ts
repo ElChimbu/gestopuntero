@@ -20,7 +20,8 @@ export interface SynthOptions {
    * y la primera articulación), en tamaños de palma. Con `pose: "L"` es la pistola.
    */
   trigger?: number;
-  pose?: "point" | "open" | "fist" | "L";
+  /** «call»: 🤙 pulgar y meñique estirados, el resto cerrado; «claw»: garra de perilla */
+  pose?: "point" | "open" | "fist" | "L" | "call" | "claw";
   /** flexión manual de cada dedo (0..1), pisa la de la pose */
   curls?: Partial<Record<"index" | "middle" | "ring" | "pinky", number>>;
   /** rotación de la mano alrededor de la muñeca, en grados */
@@ -45,6 +46,8 @@ export function synthHand(o: SynthOptions): HandFrame {
     open: { index: 0, middle: 0, ring: 0, pinky: 0 },
     fist: { index: 1, middle: 1, ring: 1, pinky: 1 },
     L: { index: 0, middle: 0.95, ring: 0.95, pinky: 0.95 },
+    call: { index: 1, middle: 1, ring: 1, pinky: 0 },
+    claw: { index: 0.45, middle: 0.45, ring: 0.45, pinky: 0.45 },
   }[pose];
   const curls = { ...base, ...o.curls };
 
@@ -100,7 +103,7 @@ export function synthHand(o: SynthOptions): HandFrame {
   } else if (o.ringPinch !== undefined) {
     const d = o.ringPinch * palmScale;
     w[4] = add(w[16], P(0.6, -0.8, 0), d);
-  } else if (pose === "L") {
+  } else if (pose === "L" || pose === "call") {
     w[4] = add(w[2], P(0.92, 0.39, 0), 0.06);
   } else if (pose === "fist" || (o.pinch === undefined && curls.index > 0.5)) {
     // pulgar cruzado sobre las falanges medias del índice y el medio

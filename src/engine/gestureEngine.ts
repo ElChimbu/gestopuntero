@@ -2,6 +2,8 @@ import { OneEuro2D, PRECISION, smoothingToFilter, speedGain } from "./filters";
 import { computeFeatures, HandFeatures, mapToUnit } from "./features";
 import { constrainToScreens, targetRect } from "./screens";
 import { SwipeDetector } from "./swipe";
+import { WindowSwitcher } from "./switcher";
+import { VolumeKnob } from "./volumeKnob";
 import { DwellClicker } from "./dwell";
 import {
   Action,
@@ -86,6 +88,8 @@ export class GestureEngine {
   private openCount = 0;
   private rightLatched = false;
   private readonly swipe = new SwipeDetector();
+  private readonly switcher = new WindowSwitcher();
+  private readonly knob = new VolumeKnob();
   private readonly dwell = new DwellClicker((a, b) => this.screenDist(a, b));
   private rightOpenCount = 0;
   private ratioHist: number[] = [];
@@ -343,6 +347,75 @@ export class GestureEngine {
     // No mientras se resuelve un toque del pulgar: al separar pulgar y medio (clic central,
     // chasquido) el medio queda extendido como en la pose de dos dedos.
     const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+
+    // Cambiar de ventana con 🤙: mientras el selector está abierto (Alt apretado) el cursor queda
+    // quieto y no hay clics. No se abre en medio de un toque del pulgar ni con el botón apretado.
+    if (this.state === "switching" && !this.cfg.windowSwitch) {
+      actions.push(...this.switcher.cancel());
+      this.state = "pointing";
+    }
+    if (this.cfg.windowSwitch && (this.state === "switching" || (this.state === "pointing" && !tapBusy && !this.buttonDown))) {
+      const sw = this.switcher.update(features, tMs);
+      if (sw.length || this.switcher.active) {
+        actions.push(...sw);
+        const closed = sw.find((a) => a.type === "switcherClose");
+        if (this.switcher.active) {
+          this.state = "switching";
+          this.knob.cancel(); // un desbloqueo de la perilla a medias no sigue contando
+        } else if (closed) {
+          this.state = "pointing";
+          if (closed.type === "switcherClose" && !closed.accept) {
+            // cancelado con el puño: abrirlo no es una pinza ni un scroll (como al salir del zoom)
+            this.armed = false;
+            this.neutralCount = 0;
+            this.fistBlocked = true;
+          }
+        }
+        this.dwell.reset(this.cursor);
+        this.inertia = null;
+        this.swipe.reset();
+        this.closeCount = 0;
+        this.tap = null;
+        this.tapRelease = null;
+        this.pendingSnap = null;
+        this.holdCursor(fp, tMs);
+        this.prevFiltered = fp;
+        return this.output(actions, features, pointer, ratio);
+      }
+    }
+
+    // Perilla de volumen: la garra quieta desbloquea; agarrada, el cursor queda quieto y girar la
+    // mano cambia el volumen. Se desbloquea solo desde apuntar, sin toques ni botón en curso.
+    if (this.state === "knob" && !this.cfg.volumeKnob) {
+      this.knob.cancel();
+      this.state = "pointing";
+    }
+    if (this.cfg.volumeKnob && (this.state === "knob" || (this.state === "pointing" && !tapBusy && !this.buttonDown))) {
+      actions.push(...this.knob.update(features, tMs));
+      if (this.knob.active) {
+        this.state = "knob";
+        this.dwell.reset(this.cursor);
+        this.inertia = null;
+        this.swipe.reset();
+        this.closeCount = 0;
+        this.tap = null;
+        this.tapRelease = null;
+        this.pendingSnap = null;
+        this.holdCursor(fp, tMs);
+        this.prevFiltered = fp;
+        return this.output(actions, features, pointer, ratio);
+      }
+      if (this.state === "knob") {
+        // soltó la perilla: abrir o cerrar la mano después no es una pinza ni un scroll
+        this.state = "pointing";
+        this.armed = false;
+        this.neutralCount = 0;
+        this.fistBlocked = true;
+      }
+      // desbloqueando: el clic por permanencia no cuenta (la mano está quieta a propósito)
+      if (this.knob.phase === "arming") this.dwell.reset(this.cursor);
+    }
+
     if (this.state === "pointing" && this.cfg.swipe && !tapBusy) {
       const dir = this.swipe.update(features, tMs);
       if (this.swipe.active) {
@@ -849,6 +922,9 @@ export class GestureEngine {
   }
 
   private releaseAndReset(actions: Action[]): void {
+    // selector de ventanas abierto: Esc y soltar Alt (cancelar es más seguro que elegir a ciegas)
+    actions.push(...this.switcher.cancel());
+    this.knob.cancel();
     if (this.buttonDown) {
       actions.push({ type: "leftUp" });
       this.buttonDown = false;
@@ -959,7 +1035,8 @@ export class GestureEngine {
       pointer: pointer ?? (f ? f.pointer : null),
       pinchRatio: ratio ?? (f ? f.pinchRatio : null),
       armed: this.armed,
-      dwell: this.dwell.progress,
+      // el anillo alrededor del cursor también muestra el desbloqueo de la perilla
+      dwell: this.knob.phase === "arming" ? this.knob.progress : this.dwell.progress,
     };
   }
 }

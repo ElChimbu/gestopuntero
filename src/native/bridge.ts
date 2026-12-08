@@ -50,6 +50,8 @@ export interface Diagnostics {
     watchdogReleases: number;
     physicalDrops: number;
     leftDown: boolean;
+    /** Alt apretado por el selector de ventanas (🤙) */
+    switcherOpen?: boolean;
   };
   batchesPerSec: number;
   uptimeSec: number;

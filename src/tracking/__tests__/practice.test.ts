@@ -35,6 +35,43 @@ describe("práctica guiada", () => {
     expect(new PracticeSession({ ...ALL, swipe: true }).steps.some((s) => s.id === "swipe")).toBe(true);
   });
 
+  it("cambiar de ventana: se practica solo si está activado y pide recorrer antes de elegir", () => {
+    expect(new PracticeSession(ALL).steps.some((s) => s.id === "window")).toBe(false);
+    const p = new PracticeSession({ ...ALL, windowSwitch: true, only: ["window"] });
+    expect(p.current?.id).toBe("window");
+    const f = new Feed(p);
+    // Alt + Tab rápido, sin recorrer: todavía no cuenta
+    f.go(1, { actions: [{ type: "switcherOpen" }] });
+    f.go(1, { actions: [{ type: "switcherClose", accept: true }] });
+    expect(p.current?.id).toBe("window");
+    // cancelar con el puño tampoco
+    f.go(1, { actions: [{ type: "switcherOpen" }] });
+    f.go(1, { actions: [{ type: "switcherStep", dir: "next" }] });
+    f.go(1, { actions: [{ type: "switcherClose", accept: false }] });
+    expect(p.current?.id).toBe("window");
+    f.go(1, { actions: [{ type: "switcherOpen" }] });
+    f.go(1, { actions: [{ type: "switcherStep", dir: "next" }] });
+    f.go(1, { actions: [{ type: "switcherClose", accept: true }] });
+    expect(p.current).toBeNull();
+  });
+
+  it("perilla de volumen: se practica solo si está activada y pide girar antes de soltar", () => {
+    expect(new PracticeSession(ALL).steps.some((s) => s.id === "volume")).toBe(false);
+    const p = new PracticeSession({ ...ALL, volumeKnob: true, only: ["volume"] });
+    expect(p.current?.id).toBe("volume");
+    const f = new Feed(p);
+    // agarrar y soltar sin girar: no cuenta
+    f.go(3, { state: "knob" });
+    f.go(2, { state: "pointing" });
+    expect(p.current?.id).toBe("volume");
+    f.go(2, { state: "knob" });
+    f.go(1, { state: "knob", actions: [{ type: "volume", steps: 1 }] });
+    f.go(1, { state: "knob" });
+    expect(p.current?.id).toBe("volume");
+    f.go(1, { state: "pointing" });
+    expect(p.current).toBeNull();
+  });
+
   it("mide la mano abierta y la pinza y sugiere una sensibilidad a medida", () => {
     const p = new PracticeSession(ALL);
     const f = new Feed(p);

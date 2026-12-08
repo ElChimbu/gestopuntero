@@ -34,6 +34,8 @@ export function workerConfig(st: Settings, layout: ScreenLayout): Extract<ToWork
     middleClick: st.middleClick,
     clickMode: st.clickMode,
     swipe: st.swipe,
+    windowSwitch: st.windowSwitch,
+    volumeKnob: st.volumeKnob,
     swipeTarget: st.swipeTarget,
     dwellClick: st.dwellClick,
     dwellMs: st.dwellMs,

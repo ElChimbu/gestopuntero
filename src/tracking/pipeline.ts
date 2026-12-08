@@ -1022,6 +1022,8 @@ class Pipeline {
       clap: st.clap,
       frame: st.frame,
       swipe: st.swipe,
+      windowSwitch: st.windowSwitch,
+      volumeKnob: st.volumeKnob,
       zoom: st.zoom,
     });
     this.practiceKey = "";

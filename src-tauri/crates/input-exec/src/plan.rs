@@ -1,4 +1,4 @@
-use crate::{Action, SwipeDir, SwipeTarget, SystemAction};
+use crate::{Action, SwipeDir, SwipeTarget, SwitcherDir, SystemAction};
 
 /// Atajos de teclado que puede disparar un gesto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,29 @@ impl Shortcut {
     }
 }
 
+/// Teclas del selector de ventanas (Alt + Tab). Alt queda apretado entre `Open` y `Accept`/`Cancel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitcherKey {
+    /// Alt abajo (queda apretado) + Tab
+    Open,
+    /// Tab
+    Next,
+    /// Mayús + Tab
+    Prev,
+    /// soltar Alt: elige la ventana marcada
+    Accept,
+    /// Esc y soltar Alt: vuelve a la ventana de antes
+    Cancel,
+}
+
+/// Lo que este proceso tiene apretado en Windows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    pub left: bool,
+    /// Alt del selector de ventanas
+    pub alt: bool,
+}
+
 /// Evento de entrada de bajo nivel, ya validado y listo para SendInput.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InputEvent {
@@ -38,14 +61,15 @@ pub enum InputEvent {
     /// Ctrl + rueda (zoom)
     CtrlWheel(i32),
     Keys(Shortcut),
+    Switcher(SwitcherKey),
 }
 
 impl InputEvent {
     /// Eventos que se descartan mientras los gestos ceden el control al mouse físico: todo menos
-    /// `LeftUp` (soltar nunca molesta). Zoom y atajos también: con el mouse en la mano, un Ctrl o
-    /// un Ctrl+Tab inyectado altera lo que el usuario está haciendo.
+    /// `LeftUp` y cancelar el selector de ventanas (soltar nunca molesta). Zoom y atajos también:
+    /// con el mouse en la mano, un Ctrl o un Ctrl+Tab inyectado altera lo que el usuario está haciendo.
     pub fn is_pointer(&self) -> bool {
-        !matches!(self, InputEvent::LeftUp)
+        !matches!(self, InputEvent::LeftUp | InputEvent::Switcher(SwitcherKey::Cancel))
     }
 }
 
@@ -73,6 +97,19 @@ fn clamp01(v: f64) -> f64 {
 /// * Ruedas consecutivas del mismo eje se suman.
 /// * Multimedia y pantalla completa salen aparte, en orden.
 pub fn plan_batch(actions: &[Action], left_down: &mut bool) -> Planned {
+    let mut held = Held { left: *left_down, alt: false };
+    let p = plan_batch_held(actions, &mut held);
+    *left_down = held.left;
+    p
+}
+
+/// Igual que `plan_batch`, con el estado de Alt del selector de ventanas:
+///
+/// * `switcherOpen` aprieta Alt solo si no está apretado y no hay un arrastre en curso.
+/// * Pasos y cierre sin selector abierto se descartan (nunca se suelta un Alt que no apretamos).
+pub fn plan_batch_held(actions: &[Action], held: &mut Held) -> Planned {
+    let left_down = &mut held.left;
+    let alt_down = &mut held.alt;
     let mut out: Vec<InputEvent> = Vec::with_capacity(actions.len().min(8));
     let mut system = Vec::new();
     let mut pending_move: Option<(f64, f64)> = None;
@@ -148,6 +185,39 @@ pub fn plan_batch(actions: &[Action], left_down: &mut bool) -> Planned {
             }
             Action::MediaToggle => system.push(SystemAction::MediaToggle),
             Action::FullscreenToggle => system.push(SystemAction::FullscreenToggle),
+            Action::Volume { steps } => {
+                if steps == 0 {
+                    continue;
+                }
+                // un salto del seguimiento no lleva el volumen al tope: como mucho 10 pasos por lote
+                let steps = steps.clamp(-10, 10);
+                match system.last_mut() {
+                    Some(SystemAction::Volume(prev)) => *prev = (*prev + steps).clamp(-10, 10),
+                    _ => system.push(SystemAction::Volume(steps)),
+                }
+            }
+            Action::SwitcherOpen => {
+                if *alt_down || *left_down {
+                    continue;
+                }
+                flush(&mut out, &mut pending_move);
+                out.push(InputEvent::Switcher(SwitcherKey::Open));
+                *alt_down = true;
+            }
+            Action::SwitcherStep { dir } => {
+                if *alt_down {
+                    out.push(InputEvent::Switcher(match dir {
+                        SwitcherDir::Next => SwitcherKey::Next,
+                        SwitcherDir::Prev => SwitcherKey::Prev,
+                    }));
+                }
+            }
+            Action::SwitcherClose { accept } => {
+                if *alt_down {
+                    out.push(InputEvent::Switcher(if accept { SwitcherKey::Accept } else { SwitcherKey::Cancel }));
+                    *alt_down = false;
+                }
+            }
         }
     }
     flush(&mut out, &mut pending_move);
@@ -281,6 +351,71 @@ mod tests {
         assert!(InputEvent::CtrlWheel(120).is_pointer());
         assert!(InputEvent::Keys(Shortcut::NextTab).is_pointer());
         assert!(!InputEvent::LeftUp.is_pointer());
+    }
+
+    #[test]
+    fn selector_de_ventanas() {
+        let mut held = Held::default();
+        let p = plan_batch_held(
+            &[
+                SwitcherStep { dir: SwitcherDir::Next }, // sin abrir: se descarta
+                SwitcherClose { accept: true },          // idem: nunca soltar un Alt ajeno
+                SwitcherOpen,
+                SwitcherOpen, // duplicado
+                SwitcherStep { dir: SwitcherDir::Next },
+                SwitcherStep { dir: SwitcherDir::Prev },
+            ],
+            &mut held,
+        );
+        assert_eq!(
+            p.events,
+            vec![
+                InputEvent::Switcher(SwitcherKey::Open),
+                InputEvent::Switcher(SwitcherKey::Next),
+                InputEvent::Switcher(SwitcherKey::Prev),
+            ]
+        );
+        assert!(held.alt);
+        let p = plan_batch_held(&[SwitcherClose { accept: false }, SwitcherClose { accept: true }], &mut held);
+        assert_eq!(p.events, vec![InputEvent::Switcher(SwitcherKey::Cancel)]);
+        assert!(!held.alt);
+        // con el botón apretado no se abre
+        let mut held = Held { left: true, alt: false };
+        assert!(plan_batch_held(&[SwitcherOpen], &mut held).events.is_empty());
+        assert!(!held.alt);
+        // cancelar pasa durante la cesión al mouse físico; elegir y abrir no
+        assert!(!InputEvent::Switcher(SwitcherKey::Cancel).is_pointer());
+        assert!(InputEvent::Switcher(SwitcherKey::Accept).is_pointer());
+        assert!(InputEvent::Switcher(SwitcherKey::Open).is_pointer());
+    }
+
+    #[test]
+    fn volumen_suma_pasos_y_limita() {
+        let mut down = false;
+        let p = plan_batch(
+            &[Volume { steps: 2 }, Volume { steps: 0 }, Volume { steps: 1 }, MediaToggle, Volume { steps: -40 }],
+            &mut down,
+        );
+        assert!(p.events.is_empty());
+        assert_eq!(p.system, vec![SystemAction::Volume(3), SystemAction::MediaToggle, SystemAction::Volume(-10)]);
+        let actions: Vec<Action> = serde_json::from_str(r#"[{"type":"volume","steps":-2}]"#).unwrap();
+        assert_eq!(actions, vec![Volume { steps: -2 }]);
+    }
+
+    #[test]
+    fn deserializa_el_selector_de_ventanas() {
+        let json = r#"[{"type":"switcherOpen"},{"type":"switcherStep","dir":"next"},
+                       {"type":"switcherStep","dir":"prev"},{"type":"switcherClose","accept":false}]"#;
+        let actions: Vec<Action> = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            actions,
+            vec![
+                SwitcherOpen,
+                SwitcherStep { dir: SwitcherDir::Next },
+                SwitcherStep { dir: SwitcherDir::Prev },
+                SwitcherClose { accept: false }
+            ]
+        );
     }
 
     #[test]

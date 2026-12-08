@@ -12,6 +12,8 @@ mod audio_sessions;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
+mod volume;
+#[cfg(windows)]
 mod mousehook;
 #[cfg(windows)]
 mod win;
@@ -285,6 +287,26 @@ fn spawn_system_thread(app: AppHandle, rx: Receiver<SysMsg>) {
                         }
                         #[cfg(not(windows))]
                         hud(&app, "Marco detectado (pantalla completa solo en Windows)", "info");
+                    }
+                    SysMsg::Action(SystemAction::Volume(steps)) => {
+                        #[cfg(windows)]
+                        match volume::change(steps) {
+                            Ok(v) => {
+                                let bar = "▮".repeat((v.percent as usize).div_ceil(10));
+                                let text = if v.muted {
+                                    format!("🔇 Volumen {} % (silenciado)", v.percent)
+                                } else {
+                                    format!("🔊 Volumen {} %  {bar}", v.percent)
+                                };
+                                hud(&app, text, "info");
+                            }
+                            Err(e) => {
+                                append_log(&state, &format!("perilla de volumen → {e}"));
+                                hud(&app, e, "warn");
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        hud(&app, format!("Volumen {steps:+} (solo en Windows)"), "info");
                     }
                     SysMsg::Notice(ExecutorNotice::PhysicalTakeover) => {
                         hud(&app, "Mouse físico en uso: los gestos esperan", "info");
@@ -677,6 +699,7 @@ pub fn run() {
                 watchdog_releases: 0,
                 physical_drops: 0,
                 left_down: false,
+                switcher_open: false,
             },
         )),
         launched_minimized,
