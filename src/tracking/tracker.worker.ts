@@ -384,7 +384,9 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   // controla y, para el aplauso, de las otras manos a la vista.
   let raw: RawHand | null = null;
   let rawOthers: RawHand[] | null = null;
-  if (recording && control) {
+  // con la «T» en curso no hay mano que controla, pero el grabador igual tiene que verlas
+  const recIdx = ci >= 0 ? ci : feats.length ? 0 : -1;
+  if (recording && recIdx >= 0) {
     const flat = (pts: { x: number; y: number; z: number }[]) => {
       const a = new Float32Array(pts.length * 3);
       for (let i = 0; i < pts.length; i++) {
@@ -399,8 +401,8 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       const world = res.worldLandmarks?.[k];
       return { lm: flat(res.landmarks[k]), world: world ? flat(world) : null, handedness: feats[i].handedness, aspect };
     };
-    raw = rawOf(ci);
-    if (feats.length > 1) rawOthers = feats.map((_, i) => i).filter((i) => i !== ci).map(rawOf);
+    raw = rawOf(recIdx);
+    if (feats.length > 1) rawOthers = feats.map((_, i) => i).filter((i) => i !== recIdx).map(rawOf);
   }
   post(
     {

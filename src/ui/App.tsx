@@ -199,9 +199,10 @@ function RecorderPanel({ s }: { s: PipelineState }) {
             <strong>Listo: {res.samples} cuadros grabados.</strong>
             <p className="muted small">
               Cuántos cuadros de cada pose reconocen las reglas actuales (sin tiempos ni histéresis, así que es una
-              aproximación). Los movimientos (perilla y aplauso) se pasan enteros por el mismo detector que usa la app:
-              en la perilla cuenta qué parte de los pasos fue hacia el lado pedido, y en el aplauso cuántos de 3 se
-              reconocieron (solo con la vista, sin micrófono).
+              aproximación). Los movimientos (perilla, aplauso, «T» y 🤙) se pasan enteros por el mismo detector que
+              usa la app: en la perilla cuenta qué parte de los pasos fue hacia el lado pedido; en el aplauso y la «T»,
+              cuántas de 3 se reconocieron (el aplauso solo con la vista, sin micrófono), y en 🤙, cuántos de 3 cambios
+              completos (abrir, pasar con el pulgar y elegir al abrir la mano).
             </p>
           </div>
           <table className="pose-scores">

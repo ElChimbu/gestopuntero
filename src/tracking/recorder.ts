@@ -7,6 +7,8 @@ import { computeFeatures, type HandFeatures } from "../engine/features";
 import type { Handedness, Vec3 } from "../engine/types";
 import { VolumeKnob } from "../engine/volumeKnob";
 import { TwoHandGestures } from "../engine/twoHands";
+import { findTimeOut, TimeOutGesture } from "../engine/timeOut";
+import { WindowSwitcher } from "../engine/switcher";
 
 export type PoseLabel =
   | "point"
@@ -20,10 +22,12 @@ export type PoseLabel =
   | "v"
   | "call"
   | "claw"
-  /** movimientos: perilla de volumen (subir y bajar) y aplauso con las dos manos */
+  /** movimientos: perilla de volumen (subir y bajar), aplauso, «T» de pausa y cambiar de ventana */
   | "knobUp"
   | "knobDown"
   | "clap"
+  | "timeOut"
+  | "windowSwitch"
   /** un gesto propio que graba el usuario (Mis gestos) */
   | "custom";
 
@@ -71,6 +75,21 @@ export const POSES: readonly PoseStep[] = [
     instruction: "Con las dos manos a la vista, aplaudí varias veces dejando un segundo entre aplauso y aplauso.",
     motion: true,
     twoHands: true,
+  },
+  {
+    id: "timeOut",
+    title: "Pausa («T»)",
+    instruction:
+      "La «T» de los árbitros: una mano plana y horizontal arriba y la otra vertical debajo, con los dedos tocando la palma de arriba. Sostenela un segundo, deshacela y repetí.",
+    motion: true,
+    twoHands: true,
+  },
+  {
+    id: "windowSwitch",
+    title: "Cambiar de ventana 🤙",
+    instruction:
+      "Hacé 🤙 (pulgar y meñique estirados), bajá el pulgar contra los dedos y levantalo dos veces, y abrí la mano. Repetí.",
+    motion: true,
   },
 ];
 
@@ -285,8 +304,22 @@ export interface PoseScore {
 }
 
 const MOTIONS = new Set<PoseLabel>(POSES.filter((p) => p.motion).map((p) => p.id));
-/** aplausos pedidos para considerar el paso reconocido del todo */
+/** repeticiones pedidas de un movimiento para considerarlo reconocido del todo (aplausos, «T», 🤙) */
 export const CLAPS_EXPECTED = 3;
+export const REPS_EXPECTED = CLAPS_EXPECTED;
+
+/** cuadros de un movimiento de dos manos: todas las manos de cada momento, en orden */
+function framesOf(own: readonly Sample[], tipWeight: number): [number, HandFeatures[]][] {
+  const frames = new Map<number, HandFeatures[]>();
+  for (const s of own) {
+    const f = featuresOf(s, tipWeight);
+    if (!f) continue;
+    const list = frames.get(s.t) ?? [];
+    list.push(f);
+    frames.set(s.t, list);
+  }
+  return [...frames].sort((a, b) => a[0] - b[0]);
+}
 
 function featuresOf(s: Sample, tipWeight: number): HandFeatures | null {
   return computeFeatures(
@@ -305,23 +338,71 @@ export function evaluateMotion(set: SampleSet, label: PoseLabel): PoseScore | nu
   const own = set.samples.filter((s) => s.label === label);
   if (!own.length) return null;
   const tw = set.settings.tipWeight;
-  if (label === "clap") {
-    const two = new TwoHandGestures({ clap: true, clapAudio: false, frame: false, zoom: false });
-    const frames = new Map<number, HandFeatures[]>();
+  const pct = (k: number, n: number) => Math.round((100 * k) / Math.max(n, 1));
+  if (label === "timeOut") {
+    const frames = framesOf(own, tw);
+    const gesture = new TimeOutGesture();
+    let toggles = 0;
+    let both = 0;
+    let shaped = 0;
+    for (const [t, hands] of frames) {
+      if (hands.length >= 2) both++;
+      if (findTimeOut(hands) >= 0) shaped++;
+      if (gesture.update(hands, t).event === "toggle") toggles++;
+    }
+    return {
+      label,
+      frames: frames.length,
+      hit: Math.min(toggles / REPS_EXPECTED, 1),
+      confused: null,
+      confusedShare: 0,
+      detail: `${toggles} «T» reconocidas · forma de «T» en ${pct(shaped, frames.length)} % de los cuadros · las dos manos en ${pct(both, frames.length)} %`,
+    };
+  }
+  if (label === "windowSwitch") {
+    // solo la mano que controla (en la app, la otra mano apunta mientras tanto)
+    const sw = new WindowSwitcher();
+    let opens = 0;
+    let steps = 0;
+    let chosen = 0;
+    let cancelled = 0;
+    let call = 0;
+    let n = 0;
     for (const s of own) {
+      if (s.i) continue;
       const f = featuresOf(s, tw);
       if (!f) continue;
-      const list = frames.get(s.t) ?? [];
-      list.push(f);
-      frames.set(s.t, list);
+      n++;
+      if (f.callPose) call++;
+      for (const a of sw.update([f], s.t, () => true, true).actions) {
+        if (a.type === "switcherOpen") opens++;
+        else if (a.type === "switcherStep") steps++;
+        else if (a.type === "switcherClose") {
+          if (a.accept) chosen++;
+          else cancelled++;
+        }
+      }
     }
+    return {
+      label,
+      frames: n,
+      // un cambio completo: se abrió, el pulgar pasó de ventana y se eligió al abrir la mano
+      hit: Math.min(Math.min(opens, chosen, Math.ceil(steps / 2)) / REPS_EXPECTED, 1),
+      confused: null,
+      confusedShare: 0,
+      detail: `se abrió ${opens} ${opens === 1 ? "vez" : "veces"} · ${steps} ${steps === 1 ? "paso" : "pasos"} con el pulgar · eligió ${chosen}, canceló ${cancelled} · 🤙 en ${pct(call, n)} % de los cuadros`,
+    };
+  }
+  if (label === "clap") {
+    const two = new TwoHandGestures({ clap: true, clapAudio: false, frame: false, zoom: false });
+    const frames = framesOf(own, tw);
     let claps = 0;
     let both = 0;
-    for (const [t, hands] of [...frames].sort((a, b) => a[0] - b[0])) {
+    for (const [t, hands] of frames) {
       if (hands.length >= 2) both++;
       claps += two.update(hands, t).events.filter((e) => e === "clap").length;
     }
-    const n = frames.size;
+    const n = frames.length;
     return {
       label,
       frames: n,

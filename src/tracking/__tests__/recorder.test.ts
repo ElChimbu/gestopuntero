@@ -216,3 +216,75 @@ describe("movimientos: perilla y aplauso", () => {
     expect(scores[1].detail).toBeDefined();
   });
 });
+
+describe("movimientos: «T» de pausa y cambiar de ventana", () => {
+  const sample = (label: PoseLabel, t: number, o: SynthOptions, i?: number) => {
+    const r = raw(o);
+    return { label, t, hand: r.handedness, aspect: r.aspect, lm: Array.from(r.lm), world: r.world ? Array.from(r.world) : null, ...(i ? { i } : {}) };
+  };
+  const set = (label: PoseLabel, samples: SampleSet["samples"]): SampleSet => ({
+    format: "gestopuntero.muestras",
+    version: 1,
+    createdAt: "",
+    labels: [label],
+    settings: SETTINGS,
+    samples,
+  });
+  const TOP = { x: 0.5, y: 0.45, pose: "open" as const, roll: -90 };
+  const BOTTOM = { x: 0.5, y: 0.6, pose: "open" as const };
+
+  it("cuenta las «T» sostenidas y separadas", () => {
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    for (let rep = 0; rep < 3; rep++) {
+      // un segundo de «T»
+      for (let k = 0; k < 15; k++) {
+        t += 66;
+        out.push(sample("timeOut", t, BOTTOM));
+        out.push(sample("timeOut", t, TOP, 1));
+      }
+      // deshacerla: las dos manos abiertas a los costados, más que el enfriamiento
+      for (let k = 0; k < 30; k++) {
+        t += 66;
+        out.push(sample("timeOut", t, { x: 0.3, y: 0.5, pose: "open" }));
+        out.push(sample("timeOut", t, { x: 0.7, y: 0.5, pose: "open" }, 1));
+      }
+    }
+    const r = evaluateMotion(set("timeOut", out), "timeOut")!;
+    expect(r.hit).toBe(1);
+    expect(r.detail).toMatch(/^3 «T» reconocidas/);
+    // con una sola mano a la vista no hay «T»
+    expect(evaluateMotion(set("timeOut", out.filter((x) => !x.i)), "timeOut")!.hit).toBe(0);
+  });
+
+  it("cuenta los cambios de ventana completos: abrir, pasar con el pulgar y elegir", () => {
+    const L = { x: 0.7, y: 0.5, hand: "Left" as const };
+    const CALL = { ...L, pose: "call" as const };
+    const PRESS = { ...CALL, trigger: 0.15 };
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    const push = (o: SynthOptions, n: number) => {
+      for (let k = 0; k < n; k++) out.push(sample("windowSwitch", (t += 70), o));
+    };
+    for (let rep = 0; rep < 3; rep++) {
+      push(CALL, 5);
+      push(PRESS, 3);
+      push(CALL, 3);
+      push(PRESS, 3);
+      push(CALL, 3);
+      push({ ...L, pose: "open" }, 10);
+    }
+    const r = evaluateMotion(set("windowSwitch", out), "windowSwitch")!;
+    expect(r.detail).toMatch(/^se abrió 3 veces · 6 pasos con el pulgar · eligió 3, canceló 0/);
+    expect(r.hit).toBe(1);
+    // abrir y cerrar con el puño (cancelar) no es un cambio completo
+    const cancel: SampleSet["samples"] = [];
+    t = 0;
+    for (let rep = 0; rep < 3; rep++) {
+      for (let k = 0; k < 5; k++) cancel.push(sample("windowSwitch", (t += 70), CALL));
+      for (let k = 0; k < 10; k++) cancel.push(sample("windowSwitch", (t += 70), { ...L, pose: "fist" }));
+      for (let k = 0; k < 10; k++) cancel.push(sample("windowSwitch", (t += 70), { ...L, pose: "open" }));
+    }
+    expect(evaluateMotion(set("windowSwitch", cancel), "windowSwitch")!.hit).toBe(0);
+  });
+});
