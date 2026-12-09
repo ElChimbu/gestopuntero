@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { MonitorInfo } from "../native/bridge";
 import { pipeline, type PipelineState } from "../tracking/pipeline";
 import type { Settings } from "../tracking/settings";
+import { effectiveSettings } from "../tracking/simpleMode";
 import type { PrecisionResult } from "../tracking/practice";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
 import { appName, type AppProfile } from "../tracking/appProfiles";
@@ -516,6 +517,7 @@ function MonitorMap({ monitors, mode }: { monitors: MonitorInfo[]; mode: string 
 export function App() {
   const s = useStore();
   const st = s.settings;
+  const eff = effectiveSettings(st);
   const status = statusOf(s);
 
   useEffect(() => {
@@ -655,33 +657,37 @@ export function App() {
                 </button>
               </div>
             </div>
+            <Toggle k="simpleMode" s={s}>
+              Modo simple: solo apuntar, la pinza (clic y arrastre) y el puño (scroll). Los demás gestos quedan apagados
+              para que no se disparen sin querer; apagalo para elegirlos
+            </Toggle>
             <dl className="gestures">
               <dt>Apuntar</dt>
               <dd>Mové la mano con el índice extendido.</dd>
               <dt>Clic</dt>
               <dd>
-                {st.clickMode === "pinch"
+                {eff.clickMode === "pinch"
                   ? "Juntá pulgar e índice y separalos enseguida."
-                  : st.clickMode === "snap"
+                  : eff.clickMode === "snap"
                     ? "Chasquido de dedos (pulgar contra medio)."
-                    : st.clickMode === "pistol"
+                    : eff.clickMode === "pistol"
                       ? "Como una pistola: índice apuntando y pulgar levantado; bajá el pulgar contra el costado del índice y levantalo."
                       : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
                 Dos seguidos = doble clic.
               </dd>
               <dt>Arrastrar</dt>
               <dd>
-                {st.clickMode === "pistol"
+                {eff.clickMode === "pistol"
                   ? "Mantené el pulgar abajo y mové la mano; levantalo para soltar."
                   : "Mantené la pinza pulgar-índice y mové la mano; abrila para soltar."}
               </dd>
-              {st.middleClick && (
+              {eff.middleClick && (
                 <>
                   <dt>Clic central</dt>
                   <dd>Tocá pulgar y medio y separalos sin chasquear (abre enlaces en pestaña nueva).</dd>
                 </>
               )}
-              {st.rightClick && (
+              {eff.rightClick && (
                 <>
                   <dt>Clic derecho</dt>
                   <dd>Juntá pulgar y anular.</dd>
@@ -689,13 +695,13 @@ export function App() {
               )}
               <dt>Scroll</dt>
               <dd>Cerrá el puño y arrastrá la página arriba, abajo o a los costados; abrí la mano para soltar.</dd>
-              {st.clap && (
+              {eff.clap && (
                 <>
                   <dt>Aplauso</dt>
                   <dd>Con las manos a la vista: pausa toda la multimedia que suena; otro aplauso la reanuda.</dd>
                 </>
               )}
-              {st.frame && (
+              {eff.frame && (
                 <>
                   <dt>Marco</dt>
                   <dd>Formá un rectángulo con dos «L» (como encuadrar una foto) y sostenelo: pantalla completa del video del monitor principal.</dd>
@@ -827,6 +833,22 @@ export function App() {
                 <option value="relative">Apoyado, como un touchpad: la mano baja y descansada</option>
               </select>
             </label>
+            <Toggle k="cursorHalo" s={s}>
+              Cursor visible: un halo grande alrededor del cursor muestra si la mano lo controla, se cierra a medida que
+              los dedos se acercan al clic y cambia de color al apretar o hacer scroll
+            </Toggle>
+            {st.cursorHalo && (
+              <Slider
+                label="Tamaño del halo"
+                value={st.cursorHaloSize}
+                min={0.5}
+                max={2}
+                step={0.1}
+                format={(v) => `${Math.round(v * 100)} %`}
+                ends={["Chico", "Grande"]}
+                onChange={(v) => pipeline.setSetting("cursorHaloSize", v)}
+              />
+            )}
             <Toggle k="uiMagnet" s={s}>
               Imán: con la mano lenta, el cursor se engancha al centro del botón, enlace o casilla más cercano (Windows
               avisa dónde están; no se lee ningún texto)
@@ -872,6 +894,13 @@ export function App() {
               ends={["Dedos bien juntos", "Cierra antes"]}
               onChange={(v) => pipeline.setSetting("pinchClose", v)}
             />
+            {st.simpleMode && (
+              <p className="muted small">
+                Modo simple: el clic es con la pinza y los demás gestos están apagados. Apagá el modo simple (en
+                «Gestos») para elegir el chasquido, el gatillo, los clics central y derecho y el resto.
+              </p>
+            )}
+            {!st.simpleMode && (
             <label className="field">
               <span>Clic izquierdo con</span>
               <select
@@ -884,6 +913,7 @@ export function App() {
                 <option value="pistol">Gatillo de pistola (bajar el pulgar contra el índice)</option>
               </select>
             </label>
+            )}
             <Toggle k="dwellClick" s={s}>
               Clic por permanencia: dejar el cursor quieto hace clic (aparece un anillo alrededor del cursor)
             </Toggle>
@@ -899,6 +929,8 @@ export function App() {
                 onChange={(v) => pipeline.setSetting("dwellMs", v)}
               />
             )}
+            {!st.simpleMode && (
+            <>
             <Toggle k="middleClick" s={s}>
               Clic central (rueda): tocar pulgar + medio y separar
             </Toggle>
@@ -929,6 +961,8 @@ export function App() {
                 </select>
               </label>
             )}
+            </>
+            )}
           </section>
 
           <section className="card">
@@ -958,6 +992,11 @@ export function App() {
 
           <section className="card">
             <h2>Dos manos</h2>
+            {st.simpleMode && (
+              <p className="muted small">Modo simple: el aplauso, el marco y el zoom están apagados.</p>
+            )}
+            {!st.simpleMode && (
+            <>
             <Toggle k="clap" s={s}>
               Aplauso: pausar / reanudar multimedia
             </Toggle>
@@ -988,6 +1027,8 @@ export function App() {
             <Toggle k="zoom" s={s}>
               Zoom: los dos puños cerrados, separarlos acerca y juntarlos aleja (Ctrl + rueda)
             </Toggle>
+            </>
+            )}
             <label className="field">
               <span>Mano que mueve el cursor</span>
               <select

@@ -288,6 +288,14 @@ export const native = {
     return isTauri ? tauriInvoke("dwell_indicator", { progress }) : Promise.resolve();
   },
 
+  /**
+   * Halo del cursor visible. `state`: hidden, point, press, scroll o lost; `approach` (0..1): qué
+   * tan cerca está el clic; `size`: escala (0,5–2).
+   */
+  cursorHalo(state: string, approach: number, size: number): Promise<void> {
+    return isTauri ? tauriInvoke("cursor_halo", { state, approach, size }) : Promise.resolve();
+  },
+
   setMuteOthers(on: boolean): Promise<void> {
     return isTauri ? tauriInvoke("set_mute_others", { on }) : Promise.resolve();
   },

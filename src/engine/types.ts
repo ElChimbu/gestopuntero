@@ -265,6 +265,12 @@ export interface EngineOutput {
   armed: boolean;
   /** avance del clic por permanencia (0..1); 0 si no está contando */
   dwell: number;
+  /**
+   * qué tan cerca está un clic (0..1): los dedos acercándose al umbral con que el motor hace clic
+   * (pinza, gatillo o toque con medio/anular); 1 con el botón apretado. 0 si un clic no puede pasar
+   * ahora (sin posición neutra, pausado, scroll).
+   */
+  approach: number;
 }
 
 /** Índices de MediaPipe Hand Landmarker */

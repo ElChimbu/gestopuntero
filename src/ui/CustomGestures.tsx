@@ -28,6 +28,9 @@ export function CustomGesturesCard({ s }: { s: PipelineState }) {
         de frente y desde varios ángulos, así la reconoce aunque gires la mano. Con el control activo, sostenela quieta
         ~0,6 s. Se guarda solo la forma de la mano en números, nunca una imagen.
       </p>
+      {s.settings.simpleMode && list.length > 0 && (
+        <p className="warn small">Modo simple: tus gestos no se reconocen mientras esté encendido (en «Gestos»).</p>
+      )}
 
       {list.length > 0 && !rec && (
         <ul className="custom-list">

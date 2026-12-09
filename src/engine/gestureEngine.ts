@@ -95,6 +95,8 @@ export class GestureEngine {
   private readonly knob = new VolumeKnob();
   private readonly keySnap = new KeySnap();
   private readonly uiSnap = new KeySnap();
+  /** qué tan cerca está un clic (para el cursor visible) */
+  private approach = 0;
   /** modo apoyado: al volver la mano, reanclar el desfase para que el cursor no salte */
   private relAnchor = true;
   /** modo apoyado: mano abierta entera = embrague (cursor quieto, se puede reubicar la mano) */
@@ -309,6 +311,7 @@ export class GestureEngine {
     // Para el retroceso del clic cuenta el primer cuadro en que los dedos empiezan a cerrarse: la
     // mediana llega un cuadro tarde (~70 ms a 14 fps) y en ese cuadro la mano ya se corrió.
     this.pressOnset = Math.min(this.press, this.pistol ? features.triggerRatio : features.pinchRatio);
+    this.approach = this.clickApproach(middleRatio, ringRatio);
 
     const pointer = this.stablePointer(features, ratio);
     const unit = mapToUnit(pointer, this.calib);
@@ -986,6 +989,7 @@ export class GestureEngine {
     this.relAnchor = true;
     this.clutchCount = 0;
     this.clutching = false;
+    this.approach = 0;
     this.prevFiltered = null;
     this.pressFiltered = null;
     this.history = [];
@@ -1053,6 +1057,22 @@ export class GestureEngine {
     return Math.hypot((a.x - b.x) * this.cfg.layout.aspect, a.y - b.y);
   }
 
+  /** Para el cursor visible: qué tan cerca está el clic, con los mismos umbrales que lo deciden. */
+  private clickApproach(middleRatio: number, ringRatio: number): number {
+    const cfg = this.cfg;
+    const ramp = (v: number, far: number, close: number) => Math.min(Math.max((far - v) / Math.max(far - close, 1e-6), 0), 1);
+    let a = 0;
+    if (this.armed) {
+      a = this.pistol
+        ? ramp(this.press, cfg.triggerApproachRatio, cfg.triggerCloseRatio)
+        : ramp(this.press, cfg.pinchApproachRatio, cfg.pinchCloseRatio);
+    }
+    const taps = cfg.middleClick || cfg.clickMode !== "pinch" ? middleRatio : Infinity;
+    const right = cfg.rightClick ? ringRatio : Infinity;
+    if (this.tapArmed) a = Math.max(a, ramp(Math.min(taps, right), cfg.pinchApproachRatio, cfg.pinchCloseRatio));
+    return a;
+  }
+
   private output(actions: Action[], f: HandFeatures | null, pointer?: Vec2, ratio?: number): EngineOutput {
     return {
       actions,
@@ -1063,6 +1083,7 @@ export class GestureEngine {
       armed: this.armed,
       // el anillo alrededor del cursor también muestra el desbloqueo de la perilla
       dwell: this.knob.phase === "arming" ? this.knob.progress : this.dwell.progress,
+      approach: !f || !this.enabled ? 0 : this.buttonDown ? 1 : this.state === "pointing" ? this.approach : 0,
     };
   }
 }

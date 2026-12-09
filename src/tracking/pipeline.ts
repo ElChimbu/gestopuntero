@@ -80,6 +80,7 @@ import {
 import type { FaceTemplate } from "../engine/faceId";
 import { Store } from "./store";
 import { pinchThresholds, wantsTwoHands, workerConfig } from "./workerConfig";
+import { effectiveSettings, HaloTracker } from "./simpleMode";
 
 export type { BackgroundTestResult } from "./background";
 export type { CalibrationPhase } from "./calibration";
@@ -591,7 +592,8 @@ class Pipeline {
       this.pushConfig();
     }
     else this.pushConfig();
-    if (key === "clap" || key === "clapMic") void this.syncAudio();
+    if (key === "clap" || key === "clapMic" || key === "simpleMode") void this.syncAudio();
+    if (key === "cursorHalo" || key === "cursorHaloSize") this.haloKey = "";
   }
 
   /** Muestra u oculta la mini-cámara según los ajustes; al mostrarla, el próximo cuadro sale sí o sí. */
@@ -633,7 +635,7 @@ class Pipeline {
   private async syncAudio() {
     const want =
       (this.store.get().enabled || this.practiceSession !== null) &&
-      this.settings.clap &&
+      effectiveSettings(this.settings).clap &&
       this.settings.clapMic &&
       !this.quitting;
     if (want && !this.clap.running) {
@@ -824,7 +826,10 @@ class Pipeline {
     const s = this.store.get();
     const on = this.practiceSession !== null || (s.enabled && !s.appPaused);
     this.send({ type: "enabled", enabled: on });
-    if (!on) this.syncDwell(0);
+    if (!on) {
+      this.syncDwell(0);
+      this.syncHalo(performance.now(), false, "paused", false, 0);
+    }
   }
 
   private onForeground(app: ForegroundApp) {
@@ -1089,6 +1094,10 @@ class Pipeline {
     live.dwell = r.dwell;
     live.updatedAt = t;
     this.syncDwell(r.dwell);
+    {
+      const s = this.store.get();
+      this.syncHalo(t, s.enabled && !s.appPaused && !this.practiceSession, r.state, r.handVisible, r.approach);
+    }
     this.feedMiniCam(r, t);
     this.feedRecorder(r.raw, t);
     this.store.set({
@@ -1182,6 +1191,20 @@ class Pipeline {
     void native.dwellIndicator(v);
   }
 
+  /** Cursor visible: solo se avisa a Rust cuando cambia algo (Rust también filtra repetidos). */
+  private halo = new HaloTracker();
+  private haloKey = "";
+  private syncHalo(t: number, on: boolean, state: EngineState, handVisible: boolean, approach: number) {
+    const st = this.settings;
+    const h = this.halo.update(t, on && st.cursorHalo, state, handVisible);
+    // el acercamiento se dibuja desde el 15 %: por debajo es el temblor normal de los dedos
+    const a = h === "point" && approach >= 0.15 ? Math.round(approach * 20) / 20 : 0;
+    const key = `${h}|${a}|${st.cursorHaloSize}`;
+    if (key === this.haloKey) return;
+    this.haloKey = key;
+    void native.cursorHalo(h, a, st.cursorHaloSize);
+  }
+
   private syncQuality() {
     const issues = this.qualityMon.issues();
     const cur = this.store.get().quality;
@@ -1198,7 +1221,7 @@ class Pipeline {
   async startPractice(only?: StepId[]) {
     if (this.store.get().enabled) await this.setEnabled(false);
     if (this.calib.active) this.cancelCalibration();
-    const st = this.settings;
+    const st = effectiveSettings(this.settings);
     const mons = this.store.get().monitors;
     const desktopPx = mons.length
       ? {

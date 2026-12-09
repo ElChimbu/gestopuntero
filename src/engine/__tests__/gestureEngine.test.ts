@@ -577,3 +577,36 @@ describe("orden de acciones", () => {
     expect(count(h.log, "leftDown")).toBe(5);
   });
 });
+
+describe("cursor visible: qué tan cerca está el clic", () => {
+  const approach = (h: Harness, o: SynthOptions) => {
+    h.hand(o);
+    return h.engine.update(synthHand(o), (h.t += FRAME_MS)).approach;
+  };
+
+  it("crece a medida que los dedos se acercan y llega a 1 con el botón apretado", () => {
+    const h = new Harness();
+    h.hand({ ...CENTER, pinch: 1.2 }, 10);
+    const far = approach(h, { ...CENTER, pinch: 1.2 });
+    h.hand({ ...CENTER, pinch: 0.6 }, 3);
+    const mid = approach(h, { ...CENTER, pinch: 0.6 });
+    h.hand({ ...CENTER, pinch: 0.4 }, 3);
+    const near = approach(h, { ...CENTER, pinch: 0.4 });
+    expect(far).toBe(0);
+    expect(mid).toBeGreaterThan(0);
+    expect(near).toBeGreaterThan(mid);
+    expect(near).toBeLessThan(1);
+    h.pinchTo(0.4, 0.15, 3, CENTER);
+    expect(h.engine.isButtonDown).toBe(true);
+    expect(approach(h, { ...CENTER, pinch: 0.15 })).toBe(1);
+  });
+
+  it("sin mano o en pausa es 0", () => {
+    const h = new Harness();
+    h.hand({ ...CENTER, pinch: 1.2 }, 10);
+    h.hand({ ...CENTER, pinch: 0.5 }, 3);
+    expect(h.engine.update(null, (h.t += FRAME_MS)).approach).toBe(0);
+    h.engine.setEnabled(false);
+    expect(h.engine.update(synthHand({ ...CENTER, pinch: 0.5 }), (h.t += FRAME_MS)).approach).toBe(0);
+  });
+});

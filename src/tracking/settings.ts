@@ -68,6 +68,15 @@ export interface Settings {
   autoEnable: boolean;
   /** ajustes propios por aplicación */
   appProfiles: AppProfile[];
+  /**
+   * modo simple: solo apuntar, pinza y puño (ver `effectiveSettings`). Encendido en una instalación
+   * nueva; una config vieja sin el campo queda apagada, para no cambiarle los gestos a nadie.
+   */
+  simpleMode: boolean;
+  /** halo grande alrededor del cursor con el estado del control y el clic que se acerca */
+  cursorHalo: boolean;
+  /** escala del halo (0,5–2) */
+  cursorHaloSize: number;
 }
 
 const KEY = "gp.settings.v1";
@@ -113,6 +122,9 @@ export const DEFAULT_SETTINGS: Settings = {
   miniCamHideInCapture: false,
   autoEnable: false,
   appProfiles: [],
+  simpleMode: true,
+  cursorHalo: true,
+  cursorHaloSize: 1,
 };
 
 function safeGet(key: string): string | null {
@@ -146,6 +158,10 @@ export function loadSettings(): Settings {
     // un modo de clic desconocido (config de otra versión) vuelve al de siempre
     if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
     if (s.pointerMode !== "absolute" && s.pointerMode !== "relative") s.pointerMode = DEFAULT_SETTINGS.pointerMode;
+    // quien ya usaba la app sigue con sus gestos: el modo simple es para instalaciones nuevas
+    if (typeof stored.simpleMode !== "boolean") s.simpleMode = false;
+    if (!Number.isFinite(s.cursorHaloSize)) s.cursorHaloSize = DEFAULT_SETTINGS.cursorHaloSize;
+    s.cursorHaloSize = Math.min(Math.max(s.cursorHaloSize, 0.5), 2);
     // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
     delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
     return s;

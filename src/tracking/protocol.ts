@@ -92,6 +92,8 @@ export interface FrameResult {
   frameProgress: number;
   /** avance del clic por permanencia (0..1) */
   dwell: number;
+  /** qué tan cerca está un clic (0..1), para el cursor visible */
+  approach: number;
   /** diagnóstico en pantalla (solo con la ventana visible) */
   debug: HandDebug[] | null;
   /** estado del gesto de marco para el diagnóstico */

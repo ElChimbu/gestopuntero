@@ -2,6 +2,7 @@
 //! con SendInput; controla la multimedia y la pantalla completa; gestiona bandeja, atajo global,
 //! monitores, indicador en pantalla y estado de pausa (fuente de verdad).
 
+mod cursor_overlay;
 mod foreground;
 mod keyboard;
 #[cfg(windows)]
@@ -49,9 +50,6 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 const HUD_WINDOW: &str = "hud";
 const HUD_W: f64 = 460.0;
 const HUD_H: f64 = 84.0;
-const DWELL_WINDOW: &str = "dwell";
-/// lado del anillo de permanencia (píxeles lógicos)
-const DWELL_SIZE: f64 = 48.0;
 const MINICAM_WINDOW: &str = "minicam";
 /// mini-cámara flotante (píxeles lógicos)
 const MINICAM_W: f64 = 224.0;
@@ -629,46 +627,6 @@ fn position_hud(app: &AppHandle) {
     }
 }
 
-/// Anillo del clic por permanencia: como el indicador, transparente y sin tomar el foco ni los
-/// clics. Queda siempre «visible» pero vacío; solo se dibuja mientras cuenta.
-fn build_dwell(app: &tauri::App) -> tauri::Result<()> {
-    let w = WebviewWindowBuilder::new(app, DWELL_WINDOW, WebviewUrl::App("dwell.html".into()))
-        .title("GestoPuntero — permanencia")
-        .inner_size(DWELL_SIZE, DWELL_SIZE)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .focusable(false)
-        .visible(true)
-        .position(-10000.0, -10000.0)
-        .additional_browser_args(BROWSER_ARGS)
-        .build()?;
-    let _ = w.set_ignore_cursor_events(true);
-    Ok(())
-}
-
-/// Avance del clic por permanencia (0..1). Centra el anillo en el cursor real.
-/// Síncrono a propósito: no bloquea (GetCursorPos + mover y emitir a la ventana del anillo) y así
-/// las invocaciones se atienden en orden; siendo `async` podían reordenarse y dejar el anillo dibujado.
-#[tauri::command]
-fn dwell_indicator(progress: f64, app: AppHandle) {
-    let Some(w) = app.get_webview_window(DWELL_WINDOW) else { return };
-    let p = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
-    #[cfg(windows)]
-    if p > 0.0 {
-        let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) } != 0 {
-            let size = w.outer_size().map(|s| (s.width as i32, s.height as i32)).unwrap_or((48, 48));
-            let _ = w.set_position(tauri::PhysicalPosition::new(pt.x - size.0 / 2, pt.y - size.1 / 2));
-        }
-    }
-    let _ = w.emit_to(DWELL_WINDOW, "dwell", p);
-}
-
 /// Mini-cámara: área calibrada y mano, siempre arriba y sin tomar el foco, pero (a diferencia del
 /// indicador) recibe clics para cerrarla y arrastrarla. Nace oculta, arriba a la derecha del
 /// monitor principal; la ventana recuerda dónde la dejaste.
@@ -795,7 +753,8 @@ pub fn run() {
             set_hud_enabled,
             set_mute_others,
             get_foreground_app,
-            dwell_indicator,
+            cursor_overlay::dwell_indicator,
+            cursor_overlay::cursor_halo,
             set_minicam,
             minicam_close,
             keyboard_show,
@@ -853,8 +812,8 @@ pub fn run() {
             if let Err(e) = build_hud(app) {
                 append_log(&state, &format!("no se pudo crear el indicador en pantalla: {e}"));
             }
-            if let Err(e) = build_dwell(app) {
-                append_log(&state, &format!("no se pudo crear el anillo de permanencia: {e}"));
+            if let Err(e) = cursor_overlay::build(app, BROWSER_ARGS) {
+                append_log(&state, &format!("no se pudo crear el cursor visible: {e}"));
             }
             if let Err(e) = keyboard::build(app, BROWSER_ARGS) {
                 append_log(&state, &format!("no se pudo crear el teclado en pantalla: {e}"));
