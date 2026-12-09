@@ -6,16 +6,28 @@ import type { Handedness, Vec3 } from "./types";
  * nada: el «descriptor» es la forma de la mano en el marco de la palma, así no importa dónde está
  * la mano, a qué distancia ni cuánto está girada; y la izquierda se espeja para valer con las dos.
  *
+ * La forma que estima MediaPipe cambia con el ángulo (los dedos tapados o de punta a la cámara
+ * los adivina), así que la grabación es por zonas, como registrar una huella: de frente, girada a
+ * cada lado, inclinada, rotada y más lejos. El umbral sale de cuánto difieren las zonas entre sí
+ * (lo que hay que tolerar para reconocer un ángulo intermedio), con tope por las posturas de uso
+ * normal grabadas («negativos»); y cada coordenada pesa según cuánto varía con el ángulo.
+ *
  * Para que no salte mientras se usa la mano normalmente, la postura tiene que sostenerse quieta
  * HOLD_MS, y una postura que las reglas leen como un gesto del motor (apuntar, pinza, puño…) solo
- * cuenta si la plantilla misma se grabó en esa postura.
+ * cuenta si en la grabación las reglas también la leyeron así.
  */
 
 /** puntos que entran al descriptor (todos menos la muñeca, que es el origen) */
 const N = 20;
 export const DESCRIPTOR_LEN = N * 3;
-/** muestras que se guardan por gesto (se submuestrea lo grabado) */
+/** muestras que se guardan por gesto con una sola zona (gestos de antes de las zonas) */
 export const MAX_TEMPLATE_FRAMES = 30;
+/** muestras por zona que se guardan */
+export const FRAMES_PER_ZONE = 8;
+/** zonas guiadas (0 = de frente); las de número mayor son «perspectivas agregadas» a mano */
+export const GUIDED_ZONES = 6;
+/** perspectivas agregadas que se guardan como mucho (las más nuevas) */
+export const MAX_EXTRA_ZONES = 2;
 /** tiempo que hay que sostener la postura */
 export const HOLD_MS = 600;
 /** cuadros perdidos tolerados mientras se sostiene */
@@ -28,12 +40,41 @@ export const STILL_PALMS_PER_S = 0.9;
 const THR_MIN = 0.35;
 const THR_MAX = 1.2;
 const THR_SPREAD = 2.5;
+/** fracción de la distancia entre zonas que se tolera (un ángulo intermedio queda a mitad de camino) */
+const THR_CROSS = 0.6;
+/** los negativos tienen que quedar a esta fracción del umbral o más lejos */
+const NEG_MARGIN = 0.8;
+/** pesos por coordenada: piso de la varianza y límites */
+const W_FLOOR = 0.05 * 0.05;
+const W_MIN = 0.3;
+const W_MAX = 3;
+/** una lectura de las reglas que aparece en esta fracción de lo grabado cuenta como conflicto */
+const CONFLICT_SHARE = 0.15;
 
-/** Postura grabada. `conflict`: con qué gesto del motor la confunden las reglas (o null). */
+/**
+ * Postura grabada. `conflicts`: gestos del motor con los que la leyeron las reglas al grabarla (solo
+ * con esas lecturas, o «otra»/«abierta», se compara). `views`: zona de cada muestra; `weights`: peso
+ * de cada coordenada (sin pesos, todas pesan 1).
+ */
 export interface PoseTemplate {
   frames: number[][];
   threshold: number;
-  conflict: string | null;
+  conflicts: string[];
+  views?: number[];
+  weights?: number[];
+}
+
+/** Una muestra grabada: descriptor, zona y cómo la leyeron las reglas. */
+export interface PoseSample {
+  d: ArrayLike<number>;
+  zone: number;
+  label: string;
+}
+
+/** Postura de uso normal (no es ningún gesto propio). */
+export interface NegativeSample {
+  d: ArrayLike<number>;
+  label: string;
 }
 
 export interface Hotkey {
@@ -96,62 +137,220 @@ export function poseDescriptor(
   return out;
 }
 
-export function descriptorDistance(a: ArrayLike<number>, b: ArrayLike<number>): number {
+export function descriptorDistance(a: ArrayLike<number>, b: ArrayLike<number>, w?: ArrayLike<number>): number {
   let s = 0;
-  for (let i = 0; i < DESCRIPTOR_LEN; i++) {
-    const d = a[i] - b[i];
-    s += d * d;
+  if (w) {
+    for (let i = 0; i < DESCRIPTOR_LEN; i++) {
+      const d = a[i] - b[i];
+      s += w[i] * d * d;
+    }
+  } else {
+    for (let i = 0; i < DESCRIPTOR_LEN; i++) {
+      const d = a[i] - b[i];
+      s += d * d;
+    }
   }
   return Math.sqrt(s);
 }
 
-/** Distancia al vecino más cercano de la plantilla. */
+/** Distancia al vecino más cercano de la plantilla (con sus pesos). */
 export function templateDistance(t: PoseTemplate, d: ArrayLike<number>): number {
   let best = Infinity;
   for (const f of t.frames) {
-    const v = descriptorDistance(f, d);
+    const v = descriptorDistance(f, d, t.weights);
     if (v < best) best = v;
   }
   return best;
 }
 
+/** Hacia dónde mira la mano: giro y cabeceo de la palma, rotación en la imagen (grados) y tamaño. */
+export interface HandView {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** largo de la palma en la imagen (alto de imagen) */
+  size: number;
+}
+
+const DEG = 180 / Math.PI;
+
+export function handView(landmarks: readonly Vec3[], world: readonly Vec3[] | null | undefined, aspect: number): HandView | null {
+  if (landmarks.length < 21) return null;
+  const src: readonly Vec3[] =
+    world && world.length >= 21 ? world : landmarks.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect }));
+  const n = cross(sub(src[5], src[0]), sub(src[17], src[0]));
+  const nl = Math.hypot(n.x, n.y, n.z);
+  if (nl < 1e-9) return null;
+  const dx = (landmarks[9].x - landmarks[0].x) * aspect;
+  const dy = landmarks[9].y - landmarks[0].y;
+  return {
+    yaw: Math.atan2(n.x, n.z) * DEG,
+    pitch: Math.asin(Math.max(-1, Math.min(1, n.y / nl))) * DEG,
+    roll: Math.atan2(dx, -dy) * DEG,
+    size: Math.hypot(dx, dy),
+  };
+}
+
+/** diferencia de ángulos en (−180, 180] */
+export function angleDiff(a: number, b: number): number {
+  let d = (a - b) % 360;
+  if (d > 180) d -= 360;
+  if (d <= -180) d += 360;
+  return d;
+}
+
+const median = (v: number[]): number => {
+  if (!v.length) return 0;
+  const a = [...v].sort((x, y) => x - y);
+  return a[Math.floor(a.length / 2)];
+};
+
+/** k muestras repartidas a lo largo de la lista */
+function spreadPick<T>(v: readonly T[], k: number): T[] {
+  if (v.length <= k) return [...v];
+  return Array.from({ length: k }, (_, i) => v[Math.floor((i * v.length) / k)]);
+}
+
+export interface BuildOptions {
+  /** muestras mínimas (en total) */
+  minFrames?: number;
+  /** posturas de uso normal: el umbral no las alcanza */
+  negatives?: readonly NegativeSample[];
+  /** conflictos que ya tenía la plantilla (al mejorar un gesto) */
+  keepConflicts?: readonly string[];
+}
+
+export interface BuildResult {
+  template: PoseTemplate;
+  /** el umbral quedó en el piso por posturas de uso normal muy parecidas */
+  nearNegatives: boolean;
+  /** zonas distintas en la plantilla */
+  zones: number;
+}
+
+const wantsGate = (label: string, conflicts: readonly string[]) =>
+  label === "other" || label === "open" || conflicts.includes(label);
+
 /**
- * Arma la plantilla con lo grabado: submuestrea a MAX_TEMPLATE_FRAMES y fija el umbral según qué
- * tan parecidos son los cuadros entre sí (una postura grabada temblando acepta más variación).
- * `ruleLabels`: cómo leyeron las reglas cada cuadro; si la mayoría es un gesto del motor, queda
- * como conflicto. Null si hay muy pocos cuadros.
+ * Arma la plantilla con lo grabado. Por zona se guardan hasta FRAMES_PER_ZONE muestras repartidas
+ * (sin zonas, como antes, hasta MAX_TEMPLATE_FRAMES). El umbral es el mayor entre «la dispersión de
+ * lo grabado» y «una fracción de la distancia entre zonas», con tope por los negativos.
  */
-export function buildTemplate(descs: Float32Array[], ruleLabels: string[], minFrames = 10): PoseTemplate | null {
-  if (descs.length < minFrames) return null;
-  const n = Math.min(MAX_TEMPLATE_FRAMES, descs.length);
-  const frames: number[][] = [];
-  for (let k = 0; k < n; k++) {
-    frames.push(Array.from(descs[Math.floor((k * descs.length) / n)], (v) => Math.round(v * 1000) / 1000));
+export function buildTemplate(samples: readonly PoseSample[], opts: BuildOptions = {}): BuildResult | null {
+  if (samples.length < (opts.minFrames ?? 10)) return null;
+
+  // muestras por zona (las perspectivas agregadas: solo las más nuevas)
+  const byZone = new Map<number, PoseSample[]>();
+  for (const x of samples) {
+    const list = byZone.get(x.zone);
+    if (list) list.push(x);
+    else byZone.set(x.zone, [x]);
   }
-  // dispersión: distancia de cada cuadro a su vecino más cercano (sin contarse a sí mismo)
-  const nn: number[] = frames.map((f, i) => {
-    let best = Infinity;
-    frames.forEach((g, j) => {
-      if (i !== j) best = Math.min(best, descriptorDistance(f, g));
+  const extras = [...byZone.keys()].filter((z) => z >= GUIDED_ZONES).sort((a, b) => b - a);
+  for (const z of extras.slice(MAX_EXTRA_ZONES)) byZone.delete(z);
+  const zones = [...byZone.keys()].sort((a, b) => a - b);
+  const perZone = zones.length === 1 ? MAX_TEMPLATE_FRAMES : FRAMES_PER_ZONE;
+  const kept: PoseSample[] = [];
+  for (const z of zones) kept.push(...spreadPick(byZone.get(z)!, perZone));
+  const frames = kept.map((x) => Array.from(x.d, (v) => Math.round(v * 1000) / 1000));
+  const views = kept.map((x) => x.zone);
+
+  // pesos: con varias zonas, las coordenadas que cambian mucho con el ángulo pesan menos
+  let weights: number[] | undefined;
+  if (zones.length >= 3) {
+    const mean = new Array(DESCRIPTOR_LEN).fill(0);
+    for (const f of frames) for (let i = 0; i < DESCRIPTOR_LEN; i++) mean[i] += f[i] / frames.length;
+    const raw = mean.map((m, i) => {
+      let v = 0;
+      for (const f of frames) v += (f[i] - m) ** 2;
+      return 1 / (v / frames.length + W_FLOOR);
     });
+    const norm1 = (w: number[]) => {
+      const avg = w.reduce((a, b) => a + b, 0) / w.length;
+      return w.map((x) => x / avg);
+    };
+    weights = norm1(norm1(raw).map((x) => Math.min(W_MAX, Math.max(W_MIN, x)))).map((x) => Math.round(x * 1000) / 1000);
+  }
+  const dist = (a: ArrayLike<number>, b: ArrayLike<number>) => descriptorDistance(a, b, weights);
+
+  // dispersión: vecino más cercano de cada muestra (sin contarse a sí misma)
+  const nn = frames.map((f, i) => {
+    let best = Infinity;
+    for (let j = 0; j < frames.length; j++) if (j !== i) best = Math.min(best, dist(f, frames[j]));
     return best;
   });
-  nn.sort((a, b) => a - b);
-  const med = nn.length ? nn[Math.floor(nn.length / 2)] : 0;
-  const threshold = Math.min(THR_MAX, Math.max(THR_MIN, med * THR_SPREAD));
+  let threshold = median(nn) * THR_SPREAD;
 
-  const counts = new Map<string, number>();
-  for (const l of ruleLabels) counts.set(l, (counts.get(l) ?? 0) + 1);
-  let conflict: string | null = null;
-  let top = 0;
-  for (const [l, c] of counts) {
-    if (l !== "other" && c > top) {
-      top = c;
-      conflict = l;
+  // entre zonas: qué tan lejos queda cada zona del resto (lo que mide un ángulo no grabado)
+  if (zones.length >= 2) {
+    const perZoneCross = zones.map((z) => {
+      const own: number[] = [];
+      frames.forEach((f, i) => {
+        if (views[i] !== z) return;
+        let best = Infinity;
+        frames.forEach((g, j) => {
+          if (views[j] !== z) best = Math.min(best, dist(f, g));
+        });
+        own.push(best);
+      });
+      return median(own);
+    });
+    threshold = Math.max(threshold, median(perZoneCross) * THR_CROSS);
+  }
+  threshold = Math.min(THR_MAX, Math.max(THR_MIN, threshold));
+
+  // conflictos: lecturas de las reglas frecuentes en lo grabado (en total o en alguna zona)
+  const conflicts = new Set(opts.keepConflicts ?? []);
+  const count = (list: readonly PoseSample[]) => {
+    const m = new Map<string, number>();
+    for (const x of list) if (x.label !== "other") m.set(x.label, (m.get(x.label) ?? 0) + 1);
+    return m;
+  };
+  for (const [l, c] of count(samples)) if (c >= samples.length * CONFLICT_SHARE) conflicts.add(l);
+  for (const z of zones) {
+    const list = byZone.get(z)!;
+    for (const [l, c] of count(list)) if (c >= list.length / 2) conflicts.add(l);
+  }
+  const conflictList = [...conflicts].sort();
+
+  // negativos: las posturas de uso normal que pasarían el filtro de reglas quedan afuera
+  let nearNegatives = false;
+  const tmp: PoseTemplate = { frames, threshold, conflicts: conflictList, views, weights };
+  const negs = (opts.negatives ?? []).filter((n) => wantsGate(n.label, conflictList));
+  if (negs.length >= 10) {
+    const ds = negs.map((n) => templateDistance(tmp, n.d)).sort((a, b) => a - b);
+    // el 10 % más cercano: alguna vez se pudo haber hecho el gesto sin querer mientras se grababa
+    const cap = ds[Math.floor(ds.length * 0.1)] * NEG_MARGIN;
+    if (cap < threshold) {
+      threshold = Math.max(THR_MIN, cap);
+      nearNegatives = cap < THR_MIN;
     }
   }
-  if (top < ruleLabels.length / 2) conflict = null;
-  return { frames, threshold, conflict };
+  return {
+    template: { ...tmp, threshold: Math.round(threshold * 1000) / 1000 },
+    nearNegatives,
+    zones: zones.length,
+  };
+}
+
+/** De una plantilla guardada, las muestras por zona (para mejorarla agregando zonas). */
+export function templateSamples(t: PoseTemplate): PoseSample[] {
+  return t.frames.map((f, i) => ({ d: f, zone: t.views?.[i] ?? 0, label: "other" }));
+}
+
+/** Diagnóstico de un gesto frente a la mano: qué tan cerca (1 = justo en el umbral) y si lo bloquean las reglas. */
+export interface GestureCheck {
+  /** distancia / umbral: menos de 1 lo reconoce */
+  score: number;
+  /** las reglas leen la mano como otro gesto del motor y este gesto no se grabó así */
+  blocked: boolean;
+}
+
+export function checkGesture(g: CustomGesture, d: ArrayLike<number>, ruleLabel: string): GestureCheck {
+  return {
+    score: templateDistance(g.template, d) / g.template.threshold,
+    blocked: !wantsGate(ruleLabel, g.template.conflicts),
+  };
 }
 
 /** Cuál gesto propio se parece a la mano (el más cercano bajo su umbral), o −1. */
@@ -162,9 +361,8 @@ export function matchGesture(gestures: readonly CustomGesture[], d: ArrayLike<nu
     const g = gestures[i];
     if (!g.enabled) continue;
     // una postura que las reglas leen como gesto del motor solo vale si se grabó así
-    if (ruleLabel !== "other" && ruleLabel !== "open" && ruleLabel !== g.template.conflict) continue;
-    const dist = templateDistance(g.template, d);
-    const score = dist / g.template.threshold;
+    if (!wantsGate(ruleLabel, g.template.conflicts)) continue;
+    const score = templateDistance(g.template, d) / g.template.threshold;
     if (score < 1 && score < bestScore) {
       bestScore = score;
       best = i;

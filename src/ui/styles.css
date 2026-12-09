@@ -959,3 +959,89 @@ input.text {
   flex-direction: column;
   gap: 10px;
 }
+
+.custom-rec .bar,
+.custom-test .bar {
+  display: block;
+  height: 6px;
+  background: var(--panel-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.custom-rec .bar > div,
+.custom-test .bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.enroll-hint {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* zonas del registro: se llenan de abajo hacia arriba, como una huella */
+.zones {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.zones li {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 8px;
+  text-align: center;
+  background: var(--panel-2);
+}
+
+.zones .zone-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  transition: height 150ms linear;
+}
+
+.zones li.full {
+  border-color: var(--accent);
+}
+
+.zones .zone-label {
+  position: relative;
+  font-size: 12px;
+}
+
+.custom-test {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-test li {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) 2fr auto;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.custom-test li .btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.custom-test li.hit .name {
+  color: var(--accent);
+  font-weight: 600;
+}

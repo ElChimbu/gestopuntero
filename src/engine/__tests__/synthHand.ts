@@ -138,3 +138,15 @@ export function synthHand(o: SynthOptions): HandFrame {
 
   return { landmarks: lm, world: pts, aspect, handedness: o.hand ?? "Right" };
 }
+
+/**
+ * La mano como la «ve» MediaPipe: de costado estima peor la profundidad y la achata, más cuanto
+ * más girada está. Una mano sintética rígida no cambia de forma con el ángulo; esta sí (sirve para
+ * probar el registro de gestos propios por zonas).
+ */
+export function synthHandSeen(o: SynthOptions): HandFrame {
+  const h = synthHand(o);
+  const k = 1 - 1.2 * (Math.sin(rad(o.yaw ?? 0)) ** 2 + Math.sin(rad(o.pitch ?? 0)) ** 2);
+  const w0 = h.world![0];
+  return { ...h, world: h.world!.map((p) => P(p.x, p.y, w0.z + (p.z - w0.z) * Math.max(k, 0.2))) };
+}

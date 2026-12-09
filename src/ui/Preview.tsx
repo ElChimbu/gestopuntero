@@ -233,9 +233,16 @@ export function Preview({ s }: Props) {
         )}
         {s.customRecording && (
           <div className="preview-badge">
-            {s.customRecording.phase === "prep"
-              ? `Mis gestos: acomodá la mano en «${s.customRecording.pose.title}»…`
-              : `Mis gestos: grabando «${s.customRecording.pose.title}» ${Math.round(s.customRecording.progress * 100)} %`}
+            {`«${s.customRecording.name}»: ${s.customRecording.hint}`}
+            {s.customRecording.counting && " ✓"}
+          </div>
+        )}
+        {s.customTest && !s.customRecording && (
+          <div className="preview-badge">
+            {(() => {
+              const hit = s.customTest.items.find((i) => i.score !== null && i.score < 1 && !i.blocked);
+              return hit ? `Mis gestos (prueba): reconoce «${hit.name}»` : "Mis gestos (prueba): ninguno";
+            })()}
           </div>
         )}
         {s.enabled && s.customHolding && (

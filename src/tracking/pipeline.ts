@@ -19,8 +19,9 @@ import {
   type RecorderView,
   type SampleSet,
 } from "./recorder";
-import type { Hotkey } from "../engine/customPose";
-import { MAX_CUSTOM_GESTURES, newCustomGesture, templateFromSamples } from "./customGestures";
+import { checkGesture, type Hotkey } from "../engine/customPose";
+import { MAX_CUSTOM_GESTURES, newCustomGesture, nextExtraZone, templateFromEnrollment } from "./customGestures";
+import { GestureEnrollment, readRaw, type EnrollView } from "./enrollment";
 import { hotkeyLabel } from "./hotkeys";
 import { FatigueMonitor } from "./fatigue";
 import {
@@ -93,6 +94,14 @@ export interface PracticeView {
   finished: boolean;
 }
 
+export interface CustomTestView {
+  handVisible: boolean;
+  /** cómo leen las reglas la mano ahora */
+  rule: string;
+  /** por gesto: distancia/umbral (menos de 1 lo reconoce; null sin mano) y si lo bloquean las reglas */
+  items: { id: string; name: string; score: number | null; blocked: boolean }[];
+}
+
 export interface PipelineState {
   cameras: CameraInfo[];
   cameraId: string | null;
@@ -145,8 +154,10 @@ export interface PipelineState {
   practice: PracticeView | null;
   /** grabador de muestras en curso */
   recording: RecorderView | null;
-  /** grabando un gesto propio (Mis gestos) */
-  customRecording: RecorderView | null;
+  /** registrando un gesto propio por zonas, o agregándole una perspectiva (Mis gestos) */
+  customRecording: (EnrollView & { name: string }) | null;
+  /** probando los gestos propios: qué tan cerca está cada uno de la mano (sin enviar nada) */
+  customTest: CustomTestView | null;
   /** resultado de la última grabación de un gesto propio */
   customMessage: { text: string; warn: boolean } | null;
   /** gesto propio que se está sosteniendo y su avance */
@@ -222,7 +233,14 @@ class Pipeline {
   private uiMagnetWatch = false;
   private lastDeniedHud = -Infinity;
   private recorder: RecorderSession | null = null;
-  private customRec: { name: string; hotkey: Hotkey; session: RecorderSession } | null = null;
+  private customRec: {
+    name: string;
+    hotkey: Hotkey;
+    /** gesto que se mejora o al que se le agrega una perspectiva (null: gesto nuevo) */
+    gestureId: string | null;
+    enroll: GestureEnrollment;
+  } | null = null;
+  private customTesting = false;
   private readonly fatigue = new FatigueMonitor();
   /** última grabación terminada (para guardarla), solo en memoria hasta que se guarde */
   private recordedSet: SampleSet | null = null;
@@ -303,6 +321,7 @@ class Pipeline {
       recording: null,
       recordResult: null,
       customRecording: null,
+      customTest: null,
       customMessage: null,
       customHolding: null,
       hotkey: null,
@@ -547,6 +566,7 @@ class Pipeline {
     // la grabación de muestras no mueve el mouse: activar el control la corta (lo grabado se descarta)
     if (on && this.recorder) this.stopRecording();
     if (on && this.customRec) this.cancelCustomRecording();
+    if (on && this.customTesting) this.stopCustomTest();
     this.store.set({ enabled: on });
     this.syncTextFocusWatch();
     this.syncUiMagnet();
@@ -1236,7 +1256,7 @@ class Pipeline {
   }
 
   private feedRecorder(raw: RawHand | null, t: number) {
-    if (this.customRec) {
+    if (this.customRec || this.customTesting) {
       this.feedCustom(raw, t);
       return;
     }
@@ -1286,71 +1306,177 @@ class Pipeline {
 
   // ─────────────────────────── gestos propios (Mis gestos) ───────────────────────────
 
-  /** Graba una postura propia (2 s para acomodar la mano y ~3,5 s grabando). No envía nada a Windows. */
+  private customTh() {
+    const st = this.settings;
+    return { tipWeight: st.tipWeight, pinchClose: pinchThresholds(st.pinchClose).close, triggerClose: DEFAULT_CONFIG.triggerCloseRatio };
+  }
+
+  /** Registrar o probar gestos no envía nada a Windows: pausa el control y corta lo demás. */
+  private async prepareCustom() {
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+  }
+
+  /** Los puntos crudos de la mano hacen falta mientras se registra o se prueba. */
+  private syncRaw() {
+    this.send({ type: "record", on: !!(this.customRec || this.customTesting || this.recorder) });
+  }
+
+  private beginEnroll(rec: NonNullable<Pipeline["customRec"]>) {
+    this.customRec = rec;
+    this.customTesting = false;
+    this.store.set({
+      customRecording: { ...rec.enroll.view(performance.now()), name: rec.name },
+      customTest: null,
+      customMessage: null,
+    });
+    this.syncRaw();
+  }
+
+  /** Registra una postura propia por zonas, como una huella. No envía nada a Windows. */
   async startCustomRecording(name: string, hotkey: Hotkey) {
     if (this.settings.customGestures.length >= MAX_CUSTOM_GESTURES) {
       this.store.set({ customMessage: { text: `Hay ${MAX_CUSTOM_GESTURES} gestos propios: borrá uno para grabar otro.`, warn: true } });
       return;
     }
-    if (this.store.get().enabled) await this.setEnabled(false);
-    if (this.calib.active) this.cancelCalibration();
-    if (this.practiceSession) this.stopPractice();
-    if (this.recorder) this.stopRecording();
-    const t = performance.now();
-    const session = new RecorderSession(t, [
-      { id: "custom", title: name, instruction: "Hacé tu gesto con la mano que controla y sostenelo, moviéndola apenas." },
-    ]);
-    this.customRec = { name, hotkey, session };
-    this.store.set({ customRecording: session.view(t), customMessage: null });
-    this.send({ type: "record", on: true });
+    await this.prepareCustom();
+    // el uso normal se graba una vez (sirve para todos los gestos)
+    const withNeg = this.settings.customNegatives.length < 10;
+    this.beginEnroll({ name, hotkey, gestureId: null, enroll: new GestureEnrollment(performance.now(), this.customTh(), "zones", withNeg) });
+  }
+
+  /** Vuelve a registrar las zonas de un gesto: lo nuevo se suma a lo que ya tenía. */
+  async improveCustomGesture(id: string) {
+    const g = this.settings.customGestures.find((x) => x.id === id);
+    if (!g) return;
+    await this.prepareCustom();
+    const withNeg = this.settings.customNegatives.length < 10;
+    this.beginEnroll({ name: g.name, hotkey: g.hotkey, gestureId: id, enroll: new GestureEnrollment(performance.now(), this.customTh(), "zones", withNeg) });
+  }
+
+  /** Graba ~1,5 s de la postura tal como no la reconoció y la suma al gesto. */
+  async addCustomView(id: string) {
+    const g = this.settings.customGestures.find((x) => x.id === id);
+    if (!g) return;
+    await this.prepareCustom();
+    const enroll = new GestureEnrollment(performance.now(), this.customTh(), "extra", false, nextExtraZone(g.template));
+    this.beginEnroll({ name: g.name, hotkey: g.hotkey, gestureId: id, enroll });
+  }
+
+  /** Terminar el registro con las zonas que ya tiene, o saltear el uso normal. */
+  finishCustomNow() {
+    this.customRec?.enroll.finishNow(performance.now());
   }
 
   cancelCustomRecording() {
     if (!this.customRec) return;
     this.customRec = null;
-    this.send({ type: "record", on: false });
+    this.syncRaw();
     this.store.set({ customRecording: null });
+  }
+
+  /** Probar: cada gesto muestra qué tan cerca está de la mano y si las reglas lo bloquean. */
+  async startCustomTest() {
+    if (!this.settings.customGestures.length) return;
+    await this.prepareCustom();
+    this.customRec = null;
+    this.customTesting = true;
+    this.store.set({ customTest: { items: [], rule: "", handVisible: false }, customRecording: null });
+    this.syncRaw();
+  }
+
+  stopCustomTest() {
+    if (!this.customTesting) return;
+    this.customTesting = false;
+    this.syncRaw();
+    this.store.set({ customTest: null });
   }
 
   private feedCustom(raw: RawHand | null, t: number) {
     const rec = this.customRec;
-    if (!rec) return;
-    rec.session.frame(raw, t);
-    if (rec.session.done) {
+    if (!rec) {
+      if (this.customTesting) this.testCustom(raw);
+      return;
+    }
+    rec.enroll.frame(raw, t);
+    if (rec.enroll.done) {
       this.finishCustom();
       return;
     }
-    const v = rec.session.view(t);
+    const v = { ...rec.enroll.view(t), name: rec.name };
     v.progress = Math.round(v.progress * 20) / 20;
     const prev = this.store.get().customRecording;
-    if (!prev || prev.phase !== v.phase || prev.progress !== v.progress || prev.handVisible !== v.handVisible)
-      this.store.set({ customRecording: v });
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(v)) this.store.set({ customRecording: v });
+  }
+
+  private testCustom(raw: RawHand | null) {
+    const list = this.settings.customGestures;
+    const read = raw ? readRaw(raw, this.customTh()) : null;
+    const v: CustomTestView = {
+      handVisible: raw !== null,
+      rule: read?.label ?? "",
+      items: list.map((g) => {
+        const c = read ? checkGesture(g, read.d, read.label) : null;
+        // redondeado: la vista no se redibuja por diferencias que no se ven
+        return { id: g.id, name: g.name, score: c ? Math.min(Math.round(c.score * 20) / 20, 3) : null, blocked: c?.blocked ?? false };
+      }),
+    };
+    const prev = this.store.get().customTest;
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(v)) this.store.set({ customTest: v });
   }
 
   private finishCustom() {
     const rec = this.customRec;
     if (!rec) return;
     this.customRec = null;
-    this.send({ type: "record", on: false });
+    this.syncRaw();
+    const enroll = rec.enroll;
+    if (enroll.phase === "failed") {
+      this.store.set({ customRecording: null, customMessage: { text: enroll.error ?? "No se pudo grabar.", warn: true } });
+      return;
+    }
     const st = this.settings;
-    const set = rec.session.dataset({
-      tipWeight: st.tipWeight,
-      pinchClose: pinchThresholds(st.pinchClose).close,
-      triggerClose: DEFAULT_CONFIG.triggerCloseRatio,
-    });
-    const res = templateFromSamples(set.samples, st.customGestures, set.settings);
+    const { samples, negatives } = enroll.result();
+    if (negatives.length >= 10) this.setSetting("customNegatives", negatives);
+    const negs = negatives.length >= 10 ? negatives : st.customNegatives;
+    const base = rec.gestureId ? st.customGestures.find((g) => g.id === rec.gestureId) : undefined;
+    if (rec.gestureId && !base) {
+      this.store.set({ customRecording: null });
+      return;
+    }
+    const others = st.customGestures.filter((g) => g.id !== rec.gestureId);
+    const res = templateFromEnrollment(samples, negs, others, base?.template);
     if (!res.template) {
       this.store.set({ customRecording: null, customMessage: { text: res.error ?? "No se pudo grabar.", warn: true } });
       return;
     }
-    const g = newCustomGesture(rec.name, rec.hotkey, res.template);
-    this.setSetting("customGestures", [...st.customGestures, g]);
-    const ok = `Listo: «${g.name}» dispara ${hotkeyLabel(g.hotkey)}. Activá el control y sostenelo quieto ~0,6 s.`;
+    let ok: string;
+    if (base) {
+      const template = res.template;
+      this.setSetting(
+        "customGestures",
+        st.customGestures.map((g) => (g.id === base.id ? { ...g, template } : g)),
+      );
+      ok =
+        enroll.mode === "extra"
+          ? `Perspectiva agregada a «${base.name}». Probalo de nuevo.`
+          : `«${base.name}» mejorado: reconoce ${res.zones} perspectivas. Probalo desde distintos ángulos.`;
+    } else {
+      const g = newCustomGesture(rec.name, rec.hotkey, res.template);
+      this.setSetting("customGestures", [...st.customGestures, g]);
+      ok = `Listo: «${g.name}» reconoce ${res.zones} perspectivas y dispara ${hotkeyLabel(g.hotkey)}. Probalo: hacelo desde distintos ángulos.`;
+    }
     this.store.set({
       customRecording: null,
       customMessage: { text: [ok, ...res.warnings].join(" "), warn: res.warnings.length > 0 },
     });
-    void native.logDiagnostic(`gesto propio grabado: ${set.samples.length} cuadros, umbral ${res.template.threshold.toFixed(2)}`);
+    void native.logDiagnostic(
+      `gesto propio: ${samples.length} cuadros, ${res.zones} zonas, ${res.template.frames.length} muestras, umbral ${res.template.threshold.toFixed(2)}`,
+    );
+    // directo a probarlo (el control sigue en pausa)
+    void this.startCustomTest();
   }
 
   deleteCustomGesture(id: string) {

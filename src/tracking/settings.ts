@@ -1,6 +1,6 @@
 import type { PointerMode } from "../engine/types";
-import type { CustomGesture } from "../engine/customPose";
-import { sanitizeCustomGestures } from "./customGestures";
+import type { CustomGesture, NegativeSample } from "../engine/customPose";
+import { sanitizeCustomGestures, sanitizeNegatives } from "./customGestures";
 import { sanitizeProfiles, type AppProfile } from "./appProfiles";
 import { CLICK_MODES, type CalibrationRect, type ClickMode, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
@@ -43,6 +43,8 @@ export interface Settings {
   uiMagnet: boolean;
   /** gestos propios grabados por el usuario, cada uno con su atajo (Mis gestos) */
   customGestures: CustomGesture[];
+  /** posturas de uso normal (forma de la mano en números) para que los gestos propios no las confundan */
+  customNegatives: NegativeSample[];
   swipeTarget: SwipeTarget;
   /** clic por permanencia (dejar el cursor quieto) */
   dwellClick: boolean;
@@ -95,6 +97,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keyboardAuto: true,
   uiMagnet: true,
   customGestures: [],
+  customNegatives: [],
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,
@@ -138,6 +141,7 @@ export function loadSettings(): Settings {
       ...stored,
       appProfiles: sanitizeProfiles(stored.appProfiles),
       customGestures: sanitizeCustomGestures(stored.customGestures),
+      customNegatives: sanitizeNegatives(stored.customNegatives),
     };
     // un modo de clic desconocido (config de otra versión) vuelve al de siempre
     if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
