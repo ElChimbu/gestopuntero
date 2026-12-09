@@ -172,6 +172,14 @@ describe("marco con las dos manos", () => {
     expect(count(r.log, "fullscreenToggle")).toBe(2);
   });
 
+  it("con manos reales se deshace unos 400 ms entre un marco y otro: alcanza para volver a alternar", () => {
+    const r = new Run();
+    r.step([bottomLeft, topRight], 20);
+    r.step([{ ...bottomLeft, pose: "open" }, { ...topRight, pose: "open" }], Math.round(400 / FRAME_MS));
+    r.step([bottomLeft, topRight], Math.round(1500 / FRAME_MS)); // más que el enfriamiento
+    expect(count(r.log, "fullscreenToggle")).toBe(2);
+  });
+
   it("también vale el marco de «director» (índices verticales, pulgares horizontales)", () => {
     const r = new Run();
     // abajo a la izquierda: índice ↑ y pulgar →; arriba a la derecha: índice ↓ y pulgar ←

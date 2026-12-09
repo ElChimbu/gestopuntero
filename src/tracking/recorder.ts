@@ -85,7 +85,7 @@ export const POSES: readonly PoseStep[] = [
     id: "timeOut",
     title: "Pausa («T»)",
     instruction:
-      "La «T» de los árbitros: una mano plana y horizontal arriba y la otra vertical debajo, con los dedos tocando la palma de arriba. Sostenela un segundo, deshacela y repetí.",
+      "La «T» de los árbitros: una mano plana y horizontal arriba y la otra vertical debajo, con los dedos tocando la palma de arriba. Sostenela un segundo, deshacela, esperá un segundo y repetí.",
     motion: true,
     twoHands: true,
   },
@@ -93,7 +93,7 @@ export const POSES: readonly PoseStep[] = [
     id: "windowSwitch",
     title: "Cambiar de ventana 🤙",
     instruction:
-      "Hacé 🤙 (pulgar y meñique estirados), bajá el pulgar contra los dedos y levantalo dos veces, y abrí la mano. Repetí.",
+      "Hacé 🤙 (pulgar y meñique estirados) con la palma hacia la cámara, bajá el pulgar contra los dedos y levantalo dos veces, y abrí la mano. Repetí.",
     motion: true,
   },
   {
@@ -106,7 +106,7 @@ export const POSES: readonly PoseStep[] = [
     id: "frame",
     title: "Pantalla completa (marco)",
     instruction:
-      "Formá un rectángulo con dos «L» en esquinas opuestas, como encuadrando una foto. Sostenelo medio segundo, deshacelo y repetí.",
+      "Formá un rectángulo con dos «L» en esquinas opuestas, como encuadrando una foto. Sostenelo medio segundo, deshacelo, esperá un segundo y repetí.",
     motion: true,
     twoHands: true,
   },
@@ -399,7 +399,9 @@ export function evaluateMotion(set: SampleSet, label: PoseLabel): PoseScore | nu
       if (!f) continue;
       n++;
       if (f.middlePinchRatio < th.close && !f.thumbResting) touch++;
-      snaps += engine.updateFeatures(f, s.t).actions.filter((a) => a.type === "leftDown").length;
+      const before = engine.lastSnapAt;
+      engine.updateFeatures(f, s.t);
+      if (engine.lastSnapAt !== before) snaps++;
     }
     return {
       label,
@@ -499,8 +501,9 @@ export function evaluateMotion(set: SampleSet, label: PoseLabel): PoseScore | nu
     return {
       label,
       frames: n,
-      // un cambio completo: se abrió, el pulgar pasó de ventana y se eligió al abrir la mano
-      hit: Math.min(Math.min(opens, chosen, Math.ceil(steps / 2)) / REPS_EXPECTED, 1),
+      // se abrió el selector y el pulgar pasó de ventana (2 pasos por repetición); elegir o
+      // cancelar va en el detalle: hay quien pasa varias veces antes de abrir la mano
+      hit: opens ? Math.min(steps / (2 * REPS_EXPECTED), 1) : 0,
       confused: null,
       confusedShare: 0,
       detail: `se abrió ${opens} ${opens === 1 ? "vez" : "veces"} · ${steps} ${steps === 1 ? "paso" : "pasos"} con el pulgar · eligió ${chosen}, canceló ${cancelled} · 🤙 en ${pct(call, n)} % de los cuadros`,

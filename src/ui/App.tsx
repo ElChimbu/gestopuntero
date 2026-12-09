@@ -202,8 +202,7 @@ function RecorderPanel({ s }: { s: PipelineState }) {
               aproximación). Los movimientos (perilla, aplauso, «T», 🤙, chasquido, marco y zoom) se pasan enteros por
               el mismo detector que usa la app: en la perilla y el zoom cuenta qué parte de los pasos fue hacia el lado
               pedido; en el aplauso, la «T», el chasquido y el marco, cuántos de 3 se reconocieron (el aplauso solo con
-              la vista, sin micrófono), y en 🤙, cuántos de 3 cambios completos (abrir, pasar con el pulgar y elegir al
-              abrir la mano).
+              la vista, sin micrófono), y en 🤙, si se abrió el selector y cuántos de 6 pasos del pulgar reconoció.
             </p>
           </div>
           <table className="pose-scores">

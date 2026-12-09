@@ -421,6 +421,57 @@ describe("dedos medio y anular", () => {
     expect(count(h.log, "leftDown")).toBe(1);
   });
 
+  // Con manos reales: chasquido rápido en que el pulgar apenas roza la punta del medio (un cuadro,
+  // sin llegar a tocarla) y el medio golpea la palma enseguida; el pulgar cae junto al índice.
+  const GRAZE = { ...CENTER, middlePinch: 0.45, curls: { middle: 0.3, ring: 0.9, pinky: 0.9 } };
+  const SLAM = { ...POST, trigger: 0.4 };
+
+  it("chasquido suelto: un roce del pulgar y el golpe del medio en el cuadro siguiente", () => {
+    const h = new Harness({ clickMode: "snap" });
+    h.hand({ ...CENTER }, 20);
+    const before = h.cursor();
+    h.hand(GRAZE, 1);
+    h.hand(SLAM, 6);
+    const downs = h.log.filter((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>[];
+    expect(downs).toHaveLength(1);
+    expect(h.engine.lastSnapAt).toBeGreaterThan(0);
+    expect(Math.abs(downs[0].x - before.x)).toBeLessThan(0.003);
+  });
+
+  it("chasquido suelto: el medio que se cierra de a poco (formar la pistola, apuntar) no es chasquido", () => {
+    const h = new Harness({ clickMode: "snap" });
+    h.hand({ ...CENTER }, 20);
+    h.hand(GRAZE, 1);
+    for (const middle of [0.45, 0.6, 0.75, 0.9, 1]) h.hand({ ...SLAM, curls: { middle, ring: 0.9, pinky: 0.9 } }, 1);
+    h.hand(SLAM, 5);
+    expect(count(h.log, "leftDown")).toBe(0);
+    expect(h.engine.lastSnapAt).toBe(-Infinity);
+  });
+
+  it("chasquido suelto: si el pulgar no cae junto al índice (una «L») no es chasquido", () => {
+    const h = new Harness({ clickMode: "snap" });
+    h.hand({ ...CENTER }, 20);
+    h.hand(GRAZE, 1);
+    h.hand({ ...POST, pose: "L", trigger: 1.3 }, 6);
+    expect(h.engine.lastSnapAt).toBe(-Infinity);
+  });
+
+  it("con el anular junto al pulgar, un roce sin chasquido no gasta el siguiente (ni da clic derecho)", () => {
+    // el pulgar entre el medio y el anular, como en tus muestras: toca, se separa apenas del
+    // medio (el anular sigue cerca) y recién después chasquea
+    const NEAR = { ...CENTER, middlePinch: 0.12, ringPinch: 0.3, curls: { middle: 0.3, ring: 0.7, pinky: 0.7 } };
+    const AWAY = { ...NEAR, middlePinch: 0.9 };
+    const h = new Harness({ clickMode: "both", rightClick: true, middleClick: false });
+    h.hand({ ...CENTER }, 20);
+    h.hand(NEAR, 3);
+    h.hand(AWAY, 4);
+    h.hand(NEAR, 4);
+    h.hand(SLAM, 6);
+    expect(count(h.log, "leftDown")).toBe(1);
+    expect(h.engine.lastSnapAt).toBeGreaterThan(0);
+    expect(count(h.log, "rightClick")).toBe(0);
+  });
+
   it("dos chasquidos seguidos dan doble clic (dentro de los 500 ms de Windows)", () => {
     const h = new Harness();
     h.hand({ ...CENTER }, 20);

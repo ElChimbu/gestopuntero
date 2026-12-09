@@ -257,7 +257,7 @@ describe("movimientos: «T» de pausa y cambiar de ventana", () => {
     expect(evaluateMotion(set("timeOut", out.filter((x) => !x.i)), "timeOut")!.hit).toBe(0);
   });
 
-  it("cuenta los cambios de ventana completos: abrir, pasar con el pulgar y elegir", () => {
+  it("cuenta los pasos del pulgar con el selector abierto, y cuántas veces eligió", () => {
     const L = { x: 0.7, y: 0.5, hand: "Left" as const };
     const CALL = { ...L, pose: "call" as const };
     const PRESS = { ...CALL, trigger: 0.15 };
@@ -277,7 +277,7 @@ describe("movimientos: «T» de pausa y cambiar de ventana", () => {
     const r = evaluateMotion(set("windowSwitch", out), "windowSwitch")!;
     expect(r.detail).toMatch(/^se abrió 3 veces · 6 pasos con el pulgar · eligió 3, canceló 0/);
     expect(r.hit).toBe(1);
-    // abrir y cerrar con el puño (cancelar) no es un cambio completo
+    // abrir y cerrar con el puño (cancelar) sin pasar de ventana: 0 %
     const cancel: SampleSet["samples"] = [];
     t = 0;
     for (let rep = 0; rep < 3; rep++) {

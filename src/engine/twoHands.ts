@@ -66,6 +66,13 @@ interface PairSample {
 
 export type TwoHandEvent = "clap" | "frame" | "zoom";
 
+/**
+ * Sin marco este tiempo, cuenta como deshecho y puede volver a alternar. Con manos reales, entre
+ * un marco y otro se deshace unos 400 ms; el enfriamiento (frameCooldownMs) evita que un parpadeo
+ * largo de las «L» mientras se sostiene vuelva a alternar enseguida.
+ */
+const FRAME_RELEASE_MS = 350;
+
 /** Espera para decidir un sonido: deja ver si coincidió con un chasquido de la mano que controla. */
 const AUDIO_DECIDE_MS = 250;
 
@@ -218,7 +225,7 @@ export class TwoHandGestures {
     } else if (t - this.frameLastSeen > 250) {
       // se toleran cuadros dudosos (la "L" parpadea) sin cortar el gesto
       this.frameAccum = 0;
-      if (t - this.frameLastSeen > 500) this.frameLatched = false;
+      if (t - this.frameLastSeen > FRAME_RELEASE_MS) this.frameLatched = false;
     }
   }
 
