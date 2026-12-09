@@ -10,7 +10,6 @@ export type StepId =
   | "open"
   | "pinchHold"
   | "pinchClick"
-  | "pistol"
   | "snap"
   | "middle"
   | "right"
@@ -137,7 +136,7 @@ export class PracticeSession {
       },
       {
         id: "pinchHold",
-        when: o.clickMode !== "pistol",
+        when: true,
         title: "Pinza sostenida",
         instruction: "Juntá la punta del pulgar con la del índice y mantenelas juntas un par de segundos.",
         hint: "Tocá punta con punta, de frente a la cámara: si el índice tapa al pulgar, la cámara no los ve juntos.",
@@ -149,15 +148,6 @@ export class PracticeSession {
         title: "Clic con pinza",
         instruction: "Hacé dos clics: juntá pulgar e índice y separalos enseguida, dos veces.",
         hint: "Abrí bien los dedos entre un clic y otro.",
-        needed: 2,
-      },
-      {
-        id: "pistol",
-        when: o.clickMode === "pistol",
-        title: "Gatillo",
-        instruction:
-          "Apuntá con el índice y el pulgar levantado, como una pistola. Bajá el pulgar contra el costado del índice y volvé a levantarlo, dos veces.",
-        hint: "Mové solo el pulgar, con el índice quieto. Si el pulgar ya estaba apoyado, levantalo primero: así se carga.",
         needed: 2,
       },
       {
@@ -323,7 +313,6 @@ export class PracticeSession {
         break;
       }
       case "pinchClick":
-      case "pistol":
         if (f.state === "pinching" && this.prevState !== "pinching" && this.prevState !== "dragging") this.hit(s);
         break;
       case "precision":

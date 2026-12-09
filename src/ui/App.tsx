@@ -199,10 +199,11 @@ function RecorderPanel({ s }: { s: PipelineState }) {
             <strong>Listo: {res.samples} cuadros grabados.</strong>
             <p className="muted small">
               Cuántos cuadros de cada pose reconocen las reglas actuales (sin tiempos ni histéresis, así que es una
-              aproximación). Los movimientos (perilla, aplauso, «T» y 🤙) se pasan enteros por el mismo detector que
-              usa la app: en la perilla cuenta qué parte de los pasos fue hacia el lado pedido; en el aplauso y la «T»,
-              cuántas de 3 se reconocieron (el aplauso solo con la vista, sin micrófono), y en 🤙, cuántos de 3 cambios
-              completos (abrir, pasar con el pulgar y elegir al abrir la mano).
+              aproximación). Los movimientos (perilla, aplauso, «T», 🤙, chasquido, marco y zoom) se pasan enteros por
+              el mismo detector que usa la app: en la perilla y el zoom cuenta qué parte de los pasos fue hacia el lado
+              pedido; en el aplauso, la «T», el chasquido y el marco, cuántos de 3 se reconocieron (el aplauso solo con
+              la vista, sin micrófono), y en 🤙, cuántos de 3 cambios completos (abrir, pasar con el pulgar y elegir al
+              abrir la mano).
             </p>
           </div>
           <table className="pose-scores">
@@ -360,7 +361,6 @@ const CLICK_LABEL: Record<Settings["clickMode"], string> = {
   both: "chasquido o pinza",
   snap: "solo chasquido",
   pinch: "solo pinza",
-  pistol: "gatillo (pistola)",
 };
 
 function AppProfilesCard({ s }: { s: PipelineState }) {
@@ -428,7 +428,7 @@ function AppProfilesCard({ s }: { s: PipelineState }) {
                 label="Clic izquierdo"
                 value={p.clickMode}
                 general={CLICK_LABEL[st.clickMode]}
-                options={(["both", "snap", "pinch", "pistol"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
+                options={(["both", "snap", "pinch"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
                 onChange={(v) => upd(p, { clickMode: v })}
               />
             </div>
@@ -677,16 +677,12 @@ export function App() {
                   ? "Juntá pulgar e índice y separalos enseguida."
                   : eff.clickMode === "snap"
                     ? "Chasquido de dedos (pulgar contra medio)."
-                    : eff.clickMode === "pistol"
-                      ? "Como una pistola: índice apuntando y pulgar levantado; bajá el pulgar contra el costado del índice y levantalo."
-                      : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
+                    : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
                 Dos seguidos = doble clic.
               </dd>
               <dt>Arrastrar</dt>
               <dd>
-                {eff.clickMode === "pistol"
-                  ? "Mantené el pulgar abajo y mové la mano; levantalo para soltar."
-                  : "Mantené la pinza pulgar-índice y mové la mano; abrila para soltar."}
+                Mantené la pinza pulgar-índice y mové la mano; abrila para soltar.
               </dd>
               {eff.middleClick && (
                 <>
@@ -925,7 +921,7 @@ export function App() {
             {st.simpleMode && (
               <p className="muted small">
                 Modo simple: el clic es con la pinza y los demás gestos están apagados. Apagá el modo simple (en
-                «Gestos») para elegir el chasquido, el gatillo, los clics central y derecho y el resto.
+                «Gestos») para elegir el chasquido, los clics central y derecho y el resto.
               </p>
             )}
             {!st.simpleMode && (
@@ -938,7 +934,6 @@ export function App() {
                 <option value="both">Chasquido o pinza</option>
                 <option value="snap">Solo chasquido (la pinza solo arrastra)</option>
                 <option value="pinch">Solo pinza</option>
-                <option value="pistol">Gatillo de pistola (bajar el pulgar contra el índice)</option>
               </select>
             </label>
             )}

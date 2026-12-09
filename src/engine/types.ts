@@ -111,12 +111,11 @@ export type MonitorMode = "all" | "primary";
  *  - "pinch": pinza pulgar-índice (pulsa al cerrar, suelta al abrir).
  *  - "snap": chasquido de dedos; la pinza solo sirve para arrastrar (pulsa recién al moverse).
  *  - "both": las dos cosas.
- *  - "pistol": gatillo de pistola; con el índice apuntando, bajar el pulgar contra el costado del
- *    índice pulsa y levantarlo suelta. Casi no mueve la mano, así que no corre el cursor.
+ * (Hubo un modo «gatillo de pistola»; una config guardada con él vuelve al valor por defecto.)
  */
-export type ClickMode = "pinch" | "snap" | "both" | "pistol";
+export type ClickMode = "pinch" | "snap" | "both";
 
-export const CLICK_MODES: readonly ClickMode[] = ["pinch", "snap", "both", "pistol"];
+export const CLICK_MODES: readonly ClickMode[] = ["pinch", "snap", "both"];
 
 export interface EngineConfig {
   /** 0 = respuesta inmediata, 1 = máximo suavizado */
@@ -155,13 +154,10 @@ export interface EngineConfig {
   tipWeight: number;
   clickMode: ClickMode;
   /**
-   * gatillo de pistola: distancia del pulgar al costado del índice / palma. Por debajo de
-   * `triggerCloseRatio` dispara; por encima de `triggerOpenRatio` está cargado (y suelta);
-   * por debajo de `triggerApproachRatio` el pulgar ya empezó a bajar (para el retroceso).
+   * pulgar «bajado» contra el costado del índice (distancia / palma): con esto las reglas leen el
+   * «gatillo abajo» (Grabar muestras y los gestos propios; ya no es un modo de clic).
    */
   triggerCloseRatio: number;
-  triggerOpenRatio: number;
-  triggerApproachRatio: number;
   /** tocar pulgar + medio y separarlos (sin chasquear) = clic con la rueda */
   middleClick: boolean;
   /** pulgar + anular = clic derecho */
@@ -232,8 +228,6 @@ export const DEFAULT_CONFIG: EngineConfig = {
   tipWeight: 0.2,
   clickMode: "both",
   triggerCloseRatio: 0.4,
-  triggerOpenRatio: 0.62,
-  triggerApproachRatio: 0.8,
   middleClick: true,
   rightClick: true,
   swipe: false,

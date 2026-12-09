@@ -133,14 +133,8 @@ describe("práctica guiada", () => {
   });
 });
 
-describe("gatillo y prueba de precisión", () => {
-  it("en modo pistola se practica el gatillo y no la pinza ni el chasquido", () => {
-    const ids = new PracticeSession({ ...ALL, clickMode: "pistol" }).steps.map((s) => s.id);
-    expect(ids).toContain("pistol");
-    expect(ids).not.toContain("pinchHold");
-    expect(ids).not.toContain("pinchClick");
-    expect(ids).not.toContain("snap");
-    // la prueba de precisión no está en el recorrido normal
+describe("prueba de precisión", () => {
+  it("la prueba de precisión no está en el recorrido normal", () => {
     expect(new PracticeSession(ALL).steps.some((s) => s.id === "precision")).toBe(false);
   });
 

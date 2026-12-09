@@ -148,7 +148,8 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
   it("un modo de clic desconocido vuelve al de siempre", () => {
     stored({ ...DEFAULT_SETTINGS, clickMode: "telepatia" });
     expect(loadSettings().clickMode).toBe(DEFAULT_SETTINGS.clickMode);
+    // el gatillo de pistola dejó de ser un modo de clic: vuelve al de siempre
     stored({ ...DEFAULT_SETTINGS, clickMode: "pistol" });
-    expect(loadSettings().clickMode).toBe("pistol");
+    expect(loadSettings().clickMode).toBe(DEFAULT_SETTINGS.clickMode);
   });
 });

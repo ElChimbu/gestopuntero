@@ -288,3 +288,90 @@ describe("movimientos: «T» de pausa y cambiar de ventana", () => {
     expect(evaluateMotion(set("windowSwitch", cancel), "windowSwitch")!.hit).toBe(0);
   });
 });
+
+describe("movimientos: chasquido, marco y zoom", () => {
+  const sample = (label: PoseLabel, t: number, o: SynthOptions, i?: number) => {
+    const r = raw(o);
+    return { label, t, hand: r.handedness, aspect: r.aspect, lm: Array.from(r.lm), world: r.world ? Array.from(r.world) : null, ...(i ? { i } : {}) };
+  };
+  const set = (label: PoseLabel, samples: SampleSet["samples"]): SampleSet => ({
+    format: "gestopuntero.muestras",
+    version: 1,
+    createdAt: "",
+    labels: [label],
+    settings: SETTINGS,
+    samples,
+  });
+
+  it("cuenta los chasquidos con el motor (preparar con pulgar y medio y golpear la palma)", () => {
+    const C = { x: 0.5, y: 0.5 };
+    const PRE = { ...C, middlePinch: 0.12, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } };
+    const POST = { ...C, pinch: 0.6, curls: { middle: 1, ring: 1, pinky: 1 } };
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    const push = (o: SynthOptions, n: number) => {
+      for (let k = 0; k < n; k++) out.push(sample("snap", (t += 33), o));
+    };
+    push(C, 20);
+    for (let rep = 0; rep < 3; rep++) {
+      push(PRE, 6);
+      push(POST, 6);
+      push(C, 30);
+    }
+    const r = evaluateMotion(set("snap", out), "snap")!;
+    expect(r.detail).toMatch(/^3 chasquidos reconocidos/);
+    expect(r.hit).toBe(1);
+    // apuntar sin chasquear: nada
+    const still: SampleSet["samples"] = [];
+    for (let k = 0; k < 60; k++) still.push(sample("snap", k * 33, C));
+    expect(evaluateMotion(set("snap", still), "snap")!.hit).toBe(0);
+  });
+
+  it("cuenta los marcos sostenidos con las dos «L»", () => {
+    const BL = { x: 0.72, y: 0.7, pose: "L" as const, hand: "Left" as const, roll: -90 };
+    const TR = { x: 0.3, y: 0.3, pose: "L" as const, hand: "Left" as const, roll: 90 };
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    for (let rep = 0; rep < 3; rep++) {
+      for (let k = 0; k < 20; k++) {
+        t += 33;
+        out.push(sample("frame", t, BL));
+        out.push(sample("frame", t, TR, 1));
+      }
+      for (let k = 0; k < 50; k++) {
+        t += 33;
+        out.push(sample("frame", t, { ...BL, pose: "open" }));
+        out.push(sample("frame", t, { ...TR, pose: "open" }, 1));
+      }
+    }
+    const r = evaluateMotion(set("frame", out), "frame")!;
+    expect(r.detail).toMatch(/^3 marcos reconocidos · dos «L» en/);
+    expect(r.hit).toBe(1);
+  });
+
+  /** dos puños cerrados a la vez que se separan (o se juntan), y las manos abiertas para volver */
+  function zoom(label: PoseLabel, from: number, to: number) {
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    const two = (gap: number, pose: "fist" | "open") => {
+      t += 33;
+      out.push(sample(label, t, { x: 0.5 - gap / 2, y: 0.5, pose, hand: "Left" }));
+      out.push(sample(label, t, { x: 0.5 + gap / 2, y: 0.5, pose, hand: "Right" }, 1));
+    };
+    for (let rep = 0; rep < 3; rep++) {
+      for (let k = 0; k < 6; k++) two(from, "fist");
+      for (let k = 1; k <= 15; k++) two(from + ((to - from) * k) / 15, "fist");
+      for (let k = 0; k < 15; k++) two(to, "open");
+    }
+    return set(label, out);
+  }
+
+  it("el zoom separando los puños acerca y juntándolos aleja", () => {
+    const zin = evaluateMotion(zoom("zoomIn", 0.3, 0.55), "zoomIn")!;
+    expect(zin.hit).toBe(1);
+    expect(zin.detail).toMatch(/^acercó [1-9]\d* y alejó 0 pasos/);
+    expect(evaluateMotion(zoom("zoomOut", 0.55, 0.3), "zoomOut")!.hit).toBe(1);
+    // hacerlo al revés en el paso de acercar: 0 %
+    expect(evaluateMotion(zoom("zoomIn", 0.55, 0.3), "zoomIn")!.hit).toBe(0);
+  });
+});

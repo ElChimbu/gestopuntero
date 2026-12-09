@@ -33,6 +33,9 @@ export interface TemplateResult {
 const RULE_NAMES: Record<string, string> = {
   ...Object.fromEntries(POSES.map((p) => [p.id, p.title])),
   open: "Palma abierta",
+  // las reglas todavía leen estas posturas aunque ya no se graben ni sean un modo de clic
+  pistol: "Pistola cargada",
+  trigger: "Gatillo abajo",
 };
 
 /** Nombre visible de una lectura de las reglas. */

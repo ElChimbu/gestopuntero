@@ -9,6 +9,9 @@ import { VolumeKnob } from "../engine/volumeKnob";
 import { TwoHandGestures } from "../engine/twoHands";
 import { findTimeOut, TimeOutGesture } from "../engine/timeOut";
 import { WindowSwitcher } from "../engine/switcher";
+import { GestureEngine } from "../engine/gestureEngine";
+import { rectFromCorners } from "../engine/features";
+import { pinchThresholds } from "./workerConfig";
 
 export type PoseLabel =
   | "point"
@@ -28,6 +31,10 @@ export type PoseLabel =
   | "clap"
   | "timeOut"
   | "windowSwitch"
+  | "snap"
+  | "frame"
+  | "zoomIn"
+  | "zoomOut"
   /** un gesto propio que graba el usuario (Mis gestos) */
   | "custom";
 
@@ -51,8 +58,6 @@ export const POSES: readonly PoseStep[] = [
   { id: "pinch", title: "Pinza", instruction: "Juntá la punta del pulgar con la del índice y sostenela." },
   { id: "middleTap", title: "Pulgar y medio", instruction: "Juntá el pulgar con el medio (la postura del chasquido) y sostenela." },
   { id: "ringTap", title: "Pulgar y anular", instruction: "Juntá el pulgar con el anular (clic derecho) y sostenela." },
-  { id: "pistol", title: "Pistola cargada", instruction: "Índice apuntando y pulgar levantado, como una pistola." },
-  { id: "trigger", title: "Gatillo abajo", instruction: "Como la pistola, pero con el pulgar bajado contra el costado del índice." },
   { id: "v", title: "V", instruction: "Índice y medio extendidos en «V», anular y meñique cerrados." },
   { id: "call", title: "Llamame 🤙", instruction: "Pulgar y meñique estirados, los otros tres dedos cerrados (cambiar de ventana)." },
   { id: "claw", title: "Garra", instruction: "Dedos curvados a medias y separados del pulgar, como agarrando una perilla grande (volumen)." },
@@ -90,6 +95,36 @@ export const POSES: readonly PoseStep[] = [
     instruction:
       "Hacé 🤙 (pulgar y meñique estirados), bajá el pulgar contra los dedos y levantalo dos veces, y abrí la mano. Repetí.",
     motion: true,
+  },
+  {
+    id: "snap",
+    title: "Chasquido",
+    instruction: "Chasqueá los dedos (pulgar contra medio) frente a la cámara, con un segundo entre chasquido y chasquido.",
+    motion: true,
+  },
+  {
+    id: "frame",
+    title: "Pantalla completa (marco)",
+    instruction:
+      "Formá un rectángulo con dos «L» en esquinas opuestas, como encuadrando una foto. Sostenelo medio segundo, deshacelo y repetí.",
+    motion: true,
+    twoHands: true,
+  },
+  {
+    id: "zoomIn",
+    title: "Zoom: acercar",
+    instruction:
+      "Cerrá los dos puños a la vez, esperá un instante y separalos. Abrí las manos, volvé y repetí.",
+    motion: true,
+    twoHands: true,
+  },
+  {
+    id: "zoomOut",
+    title: "Zoom: alejar",
+    instruction:
+      "Con las manos separadas, cerrá los dos puños a la vez, esperá un instante y juntalos. Abrí las manos, volvé y repetí.",
+    motion: true,
+    twoHands: true,
   },
 ];
 
@@ -339,6 +374,84 @@ export function evaluateMotion(set: SampleSet, label: PoseLabel): PoseScore | nu
   if (!own.length) return null;
   const tw = set.settings.tipWeight;
   const pct = (k: number, n: number) => Math.round((100 * k) / Math.max(n, 1));
+  if (label === "snap") {
+    // el motor de una mano con solo el chasquido como clic (sin clic central ni derecho)
+    const th = pinchThresholds(set.settings.pinchClose);
+    const engine = new GestureEngine(
+      {
+        clickMode: "snap",
+        middleClick: false,
+        rightClick: false,
+        tipWeight: tw,
+        pinchCloseRatio: th.close,
+        pinchOpenRatio: th.open,
+        pinchApproachRatio: th.approach,
+      },
+      rectFromCorners({ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.8 }),
+    );
+    engine.setEnabled(true);
+    let snaps = 0;
+    let touch = 0;
+    let n = 0;
+    for (const s of own) {
+      if (s.i) continue;
+      const f = featuresOf(s, tw);
+      if (!f) continue;
+      n++;
+      if (f.middlePinchRatio < th.close && !f.thumbResting) touch++;
+      snaps += engine.updateFeatures(f, s.t).actions.filter((a) => a.type === "leftDown").length;
+    }
+    return {
+      label,
+      frames: n,
+      hit: Math.min(snaps / REPS_EXPECTED, 1),
+      confused: null,
+      confusedShare: 0,
+      detail: `${snaps} ${snaps === 1 ? "chasquido reconocido" : "chasquidos reconocidos"} · pulgar y medio juntos en ${pct(touch, n)} % de los cuadros`,
+    };
+  }
+  if (label === "frame" || label === "zoomIn" || label === "zoomOut") {
+    const frames = framesOf(own, tw);
+    const isFrame = label === "frame";
+    const two = new TwoHandGestures({ clap: false, clapAudio: false, frame: isFrame, zoom: !isFrame });
+    let frameEvents = 0;
+    let zin = 0;
+    let zout = 0;
+    let shaped = 0;
+    let both = 0;
+    for (const [t, hands] of frames) {
+      if (hands.length >= 2) both++;
+      if (hands.length >= 2 && (isFrame ? hands[0].lPose && hands[1].lPose : hands[0].fist && hands[1].fist)) shaped++;
+      const r = two.update(hands, t);
+      if (r.events.includes("frame")) frameEvents++;
+      for (const a of r.actions) {
+        if (a.type !== "zoom") continue;
+        if (a.steps > 0) zin += a.steps;
+        else zout -= a.steps;
+      }
+    }
+    const n = frames.length;
+    if (isFrame) {
+      return {
+        label,
+        frames: n,
+        hit: Math.min(frameEvents / REPS_EXPECTED, 1),
+        confused: null,
+        confusedShare: 0,
+        detail: `${frameEvents} ${frameEvents === 1 ? "marco reconocido" : "marcos reconocidos"} · dos «L» en ${pct(shaped, n)} % de los cuadros · las dos manos en ${pct(both, n)} %`,
+      };
+    }
+    const right = label === "zoomIn" ? zin : zout;
+    const total = zin + zout;
+    return {
+      label,
+      frames: n,
+      hit: total ? right / total : 0,
+      confused: null,
+      confusedShare: 0,
+      detail: `${total ? `acercó ${zin} y alejó ${zout} pasos` : "no hubo zoom"} · dos puños en ${pct(shaped, n)} % de los cuadros · las dos manos en ${pct(both, n)} %`,
+    };
+  }
   if (label === "timeOut") {
     const frames = framesOf(own, tw);
     const gesture = new TimeOutGesture();
