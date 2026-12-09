@@ -5,6 +5,8 @@
 
 import { computeFeatures, type HandFeatures } from "../engine/features";
 import type { Handedness, Vec3 } from "../engine/types";
+import { VolumeKnob } from "../engine/volumeKnob";
+import { TwoHandGestures } from "../engine/twoHands";
 
 export type PoseLabel =
   | "point"
@@ -18,6 +20,10 @@ export type PoseLabel =
   | "v"
   | "call"
   | "claw"
+  /** movimientos: perilla de volumen (subir y bajar) y aplauso con las dos manos */
+  | "knobUp"
+  | "knobDown"
+  | "clap"
   /** un gesto propio que graba el usuario (Mis gestos) */
   | "custom";
 
@@ -25,6 +31,13 @@ export interface PoseStep {
   id: PoseLabel;
   title: string;
   instruction: string;
+  /**
+   * movimiento, no postura: se graba más tiempo y se evalúa pasando la secuencia por el mismo
+   * detector que usa el motor (no cuadro por cuadro)
+   */
+  motion?: boolean;
+  /** se graban también las otras manos a la vista (el aplauso) */
+  twoHands?: boolean;
 }
 
 export const POSES: readonly PoseStep[] = [
@@ -39,7 +52,32 @@ export const POSES: readonly PoseStep[] = [
   { id: "v", title: "V", instruction: "Índice y medio extendidos en «V», anular y meñique cerrados." },
   { id: "call", title: "Llamame 🤙", instruction: "Pulgar y meñique estirados, los otros tres dedos cerrados (cambiar de ventana)." },
   { id: "claw", title: "Garra", instruction: "Dedos curvados a medias y separados del pulgar, como agarrando una perilla grande (volumen)." },
+  {
+    id: "knobUp",
+    title: "Perilla: subir el volumen",
+    instruction:
+      "Hacé la garra quieta medio segundo y girá la mano en sentido horario, como subiendo una perilla. Abrí la mano, volvé y repetí.",
+    motion: true,
+  },
+  {
+    id: "knobDown",
+    title: "Perilla: bajar el volumen",
+    instruction: "Igual que subir, pero girando en sentido antihorario. Abrí la mano, volvé y repetí.",
+    motion: true,
+  },
+  {
+    id: "clap",
+    title: "Aplauso",
+    instruction: "Con las dos manos a la vista, aplaudí varias veces dejando un segundo entre aplauso y aplauso.",
+    motion: true,
+    twoHands: true,
+  },
 ];
+
+/** los movimientos se graban más tiempo: varias repeticiones del gesto completo */
+export const MOTION_MS = 8000;
+export const MOTION_MIN_FRAMES = 50;
+export const MOTION_MAX_MS = 20_000;
 
 /** tiempo para acomodar la mano antes de grabar cada pose */
 export const PREP_MS = 2000;
@@ -67,6 +105,8 @@ export interface Sample {
   aspect: number;
   lm: number[];
   world: number[] | null;
+  /** en los movimientos de dos manos, 1 = la otra mano del mismo cuadro (sin el campo: la que controla) */
+  i?: number;
 }
 
 export interface SampleSet {
@@ -94,6 +134,22 @@ export interface RecorderView {
 
 const round = (v: number) => Math.round(v * 1e5) / 1e5;
 
+function sampleOf(label: PoseLabel, t: number, raw: RawHand): Sample {
+  return {
+    label,
+    t,
+    hand: raw.handedness,
+    aspect: round(raw.aspect),
+    lm: Array.from(raw.lm, round),
+    world: raw.world ? Array.from(raw.world, round) : null,
+  };
+}
+
+/** tiempo grabando, cuadros mínimos y tope de cada paso */
+function limits(p: PoseStep): [number, number, number] {
+  return p.motion ? [MOTION_MS, MOTION_MIN_FRAMES, MOTION_MAX_MS] : [REC_MS, MIN_FRAMES, MAX_REC_MS];
+}
+
 export class RecorderSession {
   private index = 0;
   private phase: "prep" | "rec" = "prep";
@@ -113,8 +169,11 @@ export class RecorderSession {
     this.lastT = start;
   }
 
-  /** Un cuadro: avanza las fases por tiempo y guarda la mano si se está grabando. */
-  frame(raw: RawHand | null, t: number): void {
+  /**
+   * Un cuadro: avanza las fases por tiempo y guarda la mano si se está grabando. `others`: las
+   * demás manos a la vista (solo se guardan en los movimientos de dos manos).
+   */
+  frame(raw: RawHand | null, t: number, others: readonly RawHand[] | null = null): void {
     if (this.done) return;
     const dt = Math.max(0, t - this.lastT);
     this.lastT = t;
@@ -128,20 +187,19 @@ export class RecorderSession {
       }
       return;
     }
+    const pose = this.poses[this.index];
     if (raw) {
       this.recVisibleMs += dt;
       this.frames++;
-      this.samples.push({
-        label: this.poses[this.index].id,
-        t: Math.round(t - this.start),
-        hand: raw.handedness,
-        aspect: round(raw.aspect),
-        lm: Array.from(raw.lm, round),
-        world: raw.world ? Array.from(raw.world, round) : null,
-      });
+      const rt = Math.round(t - this.start);
+      this.samples.push(sampleOf(pose.id, rt, raw));
+      if (pose.twoHands && others) {
+        for (const o of others.slice(0, 1)) this.samples.push({ ...sampleOf(pose.id, rt, o), i: 1 });
+      }
     }
-    const enough = this.recVisibleMs >= REC_MS && this.frames >= MIN_FRAMES;
-    if (enough || t - this.phaseStart >= MAX_REC_MS) this.next(t);
+    const [recMs, minFrames, maxMs] = limits(pose);
+    const enough = this.recVisibleMs >= recMs && this.frames >= minFrames;
+    if (enough || t - this.phaseStart >= maxMs) this.next(t);
   }
 
   /** Saltear la pose actual (lo grabado queda). */
@@ -162,7 +220,7 @@ export class RecorderSession {
     const progress =
       this.phase === "prep"
         ? Math.min(1, (t - this.phaseStart) / PREP_MS)
-        : Math.min(1, Math.min(this.recVisibleMs / REC_MS, this.frames / MIN_FRAMES));
+        : Math.min(1, Math.min(this.recVisibleMs / limits(this.poses[i])[0], this.frames / limits(this.poses[i])[1]));
     return {
       index: i,
       total: this.poses.length,
@@ -222,6 +280,86 @@ export interface PoseScore {
   /** con qué la confunden más seguido (null si no la confunden) */
   confused: RuleLabel | null;
   confusedShare: number;
+  /** en los movimientos: qué hizo el detector con la secuencia (en lugar de la confusión) */
+  detail?: string;
+}
+
+const MOTIONS = new Set<PoseLabel>(POSES.filter((p) => p.motion).map((p) => p.id));
+/** aplausos pedidos para considerar el paso reconocido del todo */
+export const CLAPS_EXPECTED = 3;
+
+function featuresOf(s: Sample, tipWeight: number): HandFeatures | null {
+  return computeFeatures(
+    { landmarks: toVec3(s.lm), world: s.world ? toVec3(s.world) : null, aspect: s.aspect, handedness: s.hand },
+    tipWeight,
+  );
+}
+
+/**
+ * Un movimiento grabado, pasado por el mismo detector que usa el motor:
+ *  - perilla: los pasos de volumen hacia el lado pedido sobre todos los pasos (0 si no hubo ninguno);
+ *  - aplauso: aplausos reconocidos sobre `CLAPS_EXPECTED` (solo con la vista, sin micrófono).
+ * Los cuadros de cada paso están en orden y sin huecos grandes salvo cuando la mano no se vio.
+ */
+export function evaluateMotion(set: SampleSet, label: PoseLabel): PoseScore | null {
+  const own = set.samples.filter((s) => s.label === label);
+  if (!own.length) return null;
+  const tw = set.settings.tipWeight;
+  if (label === "clap") {
+    const two = new TwoHandGestures({ clap: true, clapAudio: false, frame: false, zoom: false });
+    const frames = new Map<number, HandFeatures[]>();
+    for (const s of own) {
+      const f = featuresOf(s, tw);
+      if (!f) continue;
+      const list = frames.get(s.t) ?? [];
+      list.push(f);
+      frames.set(s.t, list);
+    }
+    let claps = 0;
+    let both = 0;
+    for (const [t, hands] of [...frames].sort((a, b) => a[0] - b[0])) {
+      if (hands.length >= 2) both++;
+      claps += two.update(hands, t).events.filter((e) => e === "clap").length;
+    }
+    const n = frames.size;
+    return {
+      label,
+      frames: n,
+      hit: Math.min(claps / CLAPS_EXPECTED, 1),
+      confused: null,
+      confusedShare: 0,
+      detail: `${claps} ${claps === 1 ? "aplauso reconocido" : "aplausos reconocidos"} · las dos manos en ${Math.round((100 * both) / Math.max(n, 1))} % de los cuadros`,
+    };
+  }
+  const knob = new VolumeKnob();
+  let up = 0;
+  let down = 0;
+  let claw = 0;
+  let n = 0;
+  for (const s of own) {
+    if (s.i) continue;
+    const f = featuresOf(s, tw);
+    if (!f) continue;
+    n++;
+    if (f.clawPose) claw++;
+    for (const a of knob.update(f, s.t)) {
+      if (a.type !== "volume") continue;
+      if (a.steps > 0) up += a.steps;
+      else down -= a.steps;
+    }
+  }
+  const right = label === "knobUp" ? up : down;
+  const total = up + down;
+  return {
+    label,
+    frames: n,
+    hit: total ? right / total : 0,
+    confused: null,
+    confusedShare: 0,
+    detail: total
+      ? `subió ${up} y bajó ${down} pasos · garra en ${Math.round((100 * claw) / Math.max(n, 1))} % de los cuadros`
+      : `no se movió el volumen · garra en ${Math.round((100 * claw) / Math.max(n, 1))} % de los cuadros`,
+  };
 }
 
 export function toVec3(a: readonly number[]): Vec3[] {
@@ -235,6 +373,7 @@ export function evaluateSamples(set: SampleSet): PoseScore[] {
   const th = { pinchClose: set.settings.pinchClose, triggerClose: set.settings.triggerClose };
   const by = new Map<PoseLabel, Map<RuleLabel, number>>();
   for (const s of set.samples) {
+    if (MOTIONS.has(s.label)) continue;
     const f = computeFeatures(
       { landmarks: toVec3(s.lm), world: s.world ? toVec3(s.world) : null, aspect: s.aspect, handedness: s.hand },
       set.settings.tipWeight,
@@ -246,6 +385,11 @@ export function evaluateSamples(set: SampleSet): PoseScore[] {
   }
   const out: PoseScore[] = [];
   for (const label of set.labels) {
+    if (MOTIONS.has(label)) {
+      const ms = evaluateMotion(set, label);
+      if (ms) out.push(ms);
+      continue;
+    }
     const m = by.get(label);
     if (!m) continue;
     let n = 0;

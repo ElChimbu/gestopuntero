@@ -94,6 +94,8 @@ export interface FrameResult {
   dwell: number;
   /** qué tan cerca está un clic (0..1), para el cursor visible */
   approach: number;
+  /** lupa de precisión abierta: zona del escritorio virtual (0..1) y aumento */
+  magnifier: { x: number; y: number; w: number; h: number; level: number } | null;
   /** diagnóstico en pantalla (solo con la ventana visible) */
   debug: HandDebug[] | null;
   /** estado del gesto de marco para el diagnóstico */
@@ -108,6 +110,8 @@ export interface FrameResult {
   switcher: boolean;
   /** puntos crudos de la mano que controla, solo con el grabador de muestras activo */
   raw: RawHand | null;
+  /** grabando: las otras manos a la vista (para el aplauso) */
+  rawOthers: RawHand[] | null;
 }
 
 export interface HandMetrics {

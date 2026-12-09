@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { synthHand, type SynthOptions } from "../../engine/__tests__/synthHand";
 import {
+  CLAPS_EXPECTED,
+  evaluateMotion,
   evaluateSamples,
+  MOTION_MS,
   MAX_REC_MS,
   MIN_FRAMES,
   POSES,
@@ -117,5 +120,99 @@ describe("evaluación de las reglas actuales", () => {
     expect(s.hit).toBe(0);
     expect(s.confused).not.toBeNull();
     expect(s.confusedShare).toBe(1);
+  });
+});
+
+describe("movimientos: perilla y aplauso", () => {
+  const step = (label: PoseLabel) => POSES.find((p) => p.id === label)!;
+  const sample = (label: PoseLabel, t: number, o: SynthOptions, i?: number) => {
+    const r = raw(o);
+    return { label, t, hand: r.handedness, aspect: r.aspect, lm: Array.from(r.lm), world: r.world ? Array.from(r.world) : null, ...(i ? { i } : {}) };
+  };
+  const set = (labels: PoseLabel[], samples: SampleSet["samples"]): SampleSet => ({
+    format: "gestopuntero.muestras",
+    version: 1,
+    createdAt: "",
+    labels,
+    settings: SETTINGS,
+    samples,
+  });
+  const CLAW = { x: 0.5, y: 0.5, pose: "claw" as const };
+
+  /** garra quieta, girada hasta `deg` (roll negativo = horario para el usuario) y abierta, tres veces */
+  function knob(label: PoseLabel, deg: number) {
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    for (let rep = 0; rep < 3; rep++) {
+      for (let k = 0; k < 10; k++) out.push(sample(label, (t += 70), CLAW));
+      for (let k = 1; k <= 12; k++) out.push(sample(label, (t += 70), { ...CLAW, roll: (-deg * k) / 12 }));
+      for (let k = 0; k < 8; k++) out.push(sample(label, (t += 70), { x: 0.5, y: 0.5, pose: "open" }));
+    }
+    return out;
+  }
+
+  it("la perilla horaria cuenta como subir y la antihoraria como bajar", () => {
+    const up = evaluateMotion(set(["knobUp"], knob("knobUp", 40)), "knobUp")!;
+    expect(up.hit).toBe(1);
+    expect(up.detail).toMatch(/^subió [1-9]\d* y bajó 0 pasos/);
+    // girar para el otro lado en el paso de subir: reconocido 0 %
+    const wrong = evaluateMotion(set(["knobUp"], knob("knobUp", -40)), "knobUp")!;
+    expect(wrong.hit).toBe(0);
+    expect(evaluateMotion(set(["knobDown"], knob("knobDown", -40)), "knobDown")!.hit).toBe(1);
+  });
+
+  it("una garra que no gira no mueve el volumen", () => {
+    const still: SampleSet["samples"] = [];
+    for (let t = 0; t < 3000; t += 70) still.push(sample("knobUp", t, CLAW));
+    const r = evaluateMotion(set(["knobUp"], still), "knobUp")!;
+    expect(r.hit).toBe(0);
+    expect(r.detail).toMatch(/^no se movió el volumen · garra en 100 %/);
+  });
+
+  it("cuenta los aplausos con las dos manos de cada cuadro", () => {
+    const out: SampleSet["samples"] = [];
+    let t = 0;
+    for (let c = 0; c < CLAPS_EXPECTED; c++) {
+      for (let k = 0; k <= 6; k++) {
+        const left = 0.25 + (0.22 * k) / 6;
+        t += 33;
+        out.push(sample("clap", t, { x: left, y: 0.5, pose: "open", hand: "Left", roll: -70 }));
+        out.push(sample("clap", t, { x: 1 - left, y: 0.5, pose: "open", hand: "Right", roll: 70 }, 1));
+      }
+      for (let k = 0; k < 5; k++) out.push(sample("clap", (t += 33), { x: 0.5, y: 0.5, pose: "open" }));
+      // separarlas y esperar más que el enfriamiento
+      for (let k = 0; k < 40; k++) {
+        t += 33;
+        out.push(sample("clap", t, { x: 0.25, y: 0.5, pose: "open", hand: "Left", roll: -70 }));
+        out.push(sample("clap", t, { x: 0.75, y: 0.5, pose: "open", hand: "Right", roll: 70 }, 1));
+      }
+    }
+    const r = evaluateMotion(set(["clap"], out), "clap")!;
+    expect(r.hit).toBe(1);
+    expect(r.detail).toMatch(/^3 aplausos reconocidos/);
+    // con una sola mano a la vista no hay aplauso
+    const one = evaluateMotion(set(["clap"], out.filter((x) => !x.i)), "clap")!;
+    expect(one.hit).toBe(0);
+  });
+
+  it("el grabador guarda la otra mano solo en el aplauso, y los movimientos duran más", () => {
+    const s = new RecorderSession(0, [step("point"), step("clap")]);
+    const other = raw({ x: 0.75, y: 0.5, hand: "Right" });
+    let t = run(s, 0, PREP_MS + REC_MS + 500, () => raw({ x: 0.5, y: 0.5 }));
+    expect(s.view(t).index).toBe(1);
+    for (const end = t + PREP_MS + MOTION_MS - 1000; t < end; t += FRAME) s.frame(raw({ x: 0.3, y: 0.5 }), t, [other]);
+    expect(s.done).toBe(false);
+    for (const end = t + 2000; t < end; t += FRAME) s.frame(raw({ x: 0.3, y: 0.5 }), t, [other]);
+    expect(s.done).toBe(true);
+    const d = s.dataset(SETTINGS);
+    expect(d.samples.filter((x) => x.label === "point" && x.i).length).toBe(0);
+    const clap = d.samples.filter((x) => x.label === "clap");
+    expect(clap.filter((x) => x.i === 1).length).toBe(clap.filter((x) => !x.i).length);
+  });
+
+  it("la tabla general evalúa los movimientos aparte, sin pasarlos por las reglas de posturas", () => {
+    const scores = evaluateSamples(set(["point", "knobUp"], [sample("point", 0, { x: 0.5, y: 0.5 }), ...knob("knobUp", 40)]));
+    expect(scores.map((p) => p.label)).toEqual(["point", "knobUp"]);
+    expect(scores[1].detail).toBeDefined();
   });
 });

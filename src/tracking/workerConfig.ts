@@ -45,6 +45,8 @@ export function workerConfig(settings: Settings, layout: ScreenLayout): Extract<
     swipeTarget: st.swipeTarget,
     dwellClick: st.dwellClick,
     dwellMs: st.dwellMs,
+    magnifier: st.magnifier,
+    magnifierLevel: st.magnifierLevel,
   };
   return {
     type: "config",

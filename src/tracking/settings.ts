@@ -77,6 +77,10 @@ export interface Settings {
   cursorHalo: boolean;
   /** escala del halo (0,5–2) */
   cursorHaloSize: number;
+  /** lupa de precisión: cursor quieto = ampliar la zona y mover más lento ahí (apagada por defecto) */
+  magnifier: boolean;
+  /** aumento de la lupa (1,5–4) */
+  magnifierLevel: number;
 }
 
 const KEY = "gp.settings.v1";
@@ -125,6 +129,8 @@ export const DEFAULT_SETTINGS: Settings = {
   simpleMode: true,
   cursorHalo: true,
   cursorHaloSize: 1,
+  magnifier: false,
+  magnifierLevel: 2.5,
 };
 
 function safeGet(key: string): string | null {
@@ -162,6 +168,8 @@ export function loadSettings(): Settings {
     if (typeof stored.simpleMode !== "boolean") s.simpleMode = false;
     if (!Number.isFinite(s.cursorHaloSize)) s.cursorHaloSize = DEFAULT_SETTINGS.cursorHaloSize;
     s.cursorHaloSize = Math.min(Math.max(s.cursorHaloSize, 0.5), 2);
+    if (!Number.isFinite(s.magnifierLevel)) s.magnifierLevel = DEFAULT_SETTINGS.magnifierLevel;
+    s.magnifierLevel = Math.min(Math.max(s.magnifierLevel, 1.5), 4);
     // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
     delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
     return s;

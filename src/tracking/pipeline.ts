@@ -677,6 +677,8 @@ class Pipeline {
     const eff = applyAppProfile(this.settings, this.currentAppProfile());
     // En la práctica la permanencia contaría como un chasquido: se apaga mientras dura.
     if (this.practiceSession) eff.dwellClick = false;
+    // la práctica no toca Windows: tampoco la lupa
+    if (this.practiceSession) eff.magnifier = false;
     const msg = workerConfig(eff, this.layout);
     msg.config.adminFace = this.adminFace;
     if (msg.config.engine) {
@@ -829,6 +831,7 @@ class Pipeline {
     if (!on) {
       this.syncDwell(0);
       this.syncHalo(performance.now(), false, "paused", false, 0);
+      this.syncMagnifier(null);
     }
   }
 
@@ -1096,10 +1099,12 @@ class Pipeline {
     this.syncDwell(r.dwell);
     {
       const s = this.store.get();
-      this.syncHalo(t, s.enabled && !s.appPaused && !this.practiceSession, r.state, r.handVisible, r.approach);
+      const live = s.enabled && !s.appPaused && !this.practiceSession;
+      this.syncHalo(t, live, r.state, r.handVisible, r.approach);
+      this.syncMagnifier(live ? r.magnifier : null);
     }
     this.feedMiniCam(r, t);
-    this.feedRecorder(r.raw, t);
+    this.feedRecorder(r.raw, t, r.rawOthers);
     this.store.set({
       engineState: r.state,
       switcherOpen: r.switcher,
@@ -1191,6 +1196,16 @@ class Pipeline {
     void native.dwellIndicator(v);
   }
 
+  /**
+   * Lupa: abierta se manda cada cuadro (Rust la cierra sola si deja de llegar); cerrada, una vez.
+   */
+  private magnifierOpen = false;
+  private syncMagnifier(view: Extract<FromWorker, { type: "result" }>["magnifier"]) {
+    if (!view && !this.magnifierOpen) return;
+    this.magnifierOpen = view !== null;
+    void native.setMagnifier(view);
+  }
+
   /** Cursor visible: solo se avisa a Rust cuando cambia algo (Rust también filtra repetidos). */
   private halo = new HaloTracker();
   private haloKey = "";
@@ -1278,13 +1293,13 @@ class Pipeline {
     this.store.set({ recording: null });
   }
 
-  private feedRecorder(raw: RawHand | null, t: number) {
+  private feedRecorder(raw: RawHand | null, t: number, others: RawHand[] | null = null) {
     if (this.customRec || this.customTesting) {
       this.feedCustom(raw, t);
       return;
     }
     if (!this.recorder) return;
-    this.recorder.frame(raw, t);
+    this.recorder.frame(raw, t, others);
     this.publishRecording(t);
   }
 

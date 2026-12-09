@@ -172,6 +172,10 @@ export interface EngineConfig {
   /** clic por permanencia: cursor quieto `dwellMs` = clic */
   dwellClick: boolean;
   dwellMs: number;
+  /** lupa de precisión: el cursor quieto amplía la zona y la mano lo mueve más lento ahí (ver `Magnifier`) */
+  magnifier: boolean;
+  /** aumento de la lupa (1,5–4) */
+  magnifierLevel: number;
   /** radio de «quieto», en altos del escritorio virtual */
   dwellRadius: number;
   /** precisión al mover lento: con la mano lenta el cursor recorre menos que la mano */
@@ -236,6 +240,8 @@ export const DEFAULT_CONFIG: EngineConfig = {
   swipeTarget: "tabs",
   dwellClick: false,
   dwellMs: 900,
+  magnifier: false,
+  magnifierLevel: 2.5,
   dwellRadius: 0.015,
   precisionGain: false,
   windowSwitch: false,
@@ -271,6 +277,11 @@ export interface EngineOutput {
    * ahora (sin posición neutra, pausado, scroll).
    */
   approach: number;
+  /**
+   * lupa de precisión abierta: la zona ampliada (escritorio virtual, 0..1) y el aumento; null =
+   * cerrada. Mientras está abierta el cursor no sale de la zona.
+   */
+  magnifier: (ScreenRect & { level: number }) | null;
 }
 
 /** Índices de MediaPipe Hand Landmarker */

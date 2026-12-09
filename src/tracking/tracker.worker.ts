@@ -162,6 +162,7 @@ function emptyResult(actions: Action[]): FromWorker {
     armed: false,
     dwell: 0,
     approach: 0,
+    magnifier: null,
     handVisible: false,
     hands: 0,
     landmarks: null,
@@ -175,6 +176,7 @@ function emptyResult(actions: Action[]): FromWorker {
     custom: null,
     switcher: switcher.active,
     raw: null,
+    rawOthers: null,
   };
 }
 
@@ -378,10 +380,11 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       });
     }
   }
-  // Grabador de muestras: los 21 puntos crudos (imagen sin espejar y en metros) de la mano que controla.
+  // Grabador de muestras: los 21 puntos crudos (imagen sin espejar y en metros) de la mano que
+  // controla y, para el aplauso, de las otras manos a la vista.
   let raw: RawHand | null = null;
+  let rawOthers: RawHand[] | null = null;
   if (recording && control) {
-    const k = src[ci];
     const flat = (pts: { x: number; y: number; z: number }[]) => {
       const a = new Float32Array(pts.length * 3);
       for (let i = 0; i < pts.length; i++) {
@@ -391,8 +394,13 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       }
       return a;
     };
-    const world = res.worldLandmarks?.[k];
-    raw = { lm: flat(res.landmarks[k]), world: world ? flat(world) : null, handedness: control.handedness, aspect };
+    const rawOf = (i: number): RawHand => {
+      const k = src[i];
+      const world = res.worldLandmarks?.[k];
+      return { lm: flat(res.landmarks[k]), world: world ? flat(world) : null, handedness: feats[i].handedness, aspect };
+    };
+    raw = rawOf(ci);
+    if (feats.length > 1) rawOthers = feats.map((_, i) => i).filter((i) => i !== ci).map(rawOf);
   }
   post(
     {
@@ -405,6 +413,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       armed: out.armed,
       dwell: out.dwell,
       approach: Math.round(out.approach * 20) / 20,
+      magnifier: out.magnifier,
       handVisible: control !== null,
       hands: count,
       landmarks,
@@ -420,6 +429,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       custom: customInfo,
       switcher: switcher.active,
       raw,
+      rawOthers,
     },
     [...(landmarks ? [landmarks.buffer] : []), ...(raw ? [raw.lm.buffer, ...(raw.world ? [raw.world.buffer] : [])] : [])],
   );
@@ -532,6 +542,16 @@ async function createLandmarker(numHands: number, delegate: "GPU" | "CPU", model
 }
 
 /** Crea (o cierra) el reconocedor de dos manos según haga falta. */
+/** ¿Hace falta el reconocedor de dos manos? Con 🤙 la otra mano apunta, la «T» es de dos manos y
+ * el grabador de muestras graba el aplauso. */
+function syncTwoWanted() {
+  const wanted = twoGestures || timeOutOn || engine.config.windowSwitch || recording;
+  if (wanted !== twoWanted) {
+    twoWanted = wanted;
+    void syncTwoHandLandmarker();
+  }
+}
+
 async function syncTwoHandLandmarker() {
   scheduler.twoEnabled = twoWanted && lmTwo !== null;
   if (twoWanted && !lmTwo && !creatingTwo && fileset && currentDelegate && initArgs) {
@@ -586,6 +606,8 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     case "record":
       recording = msg.on;
+      // el aplauso de las muestras necesita ver las dos manos
+      syncTwoWanted();
       break;
     case "faceEnroll":
       if (msg.on) {
@@ -629,14 +651,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         timeOut.reset();
         if (!timeOutOn) watchWhilePaused = false;
       }
-      if (c.twoHand || c.timeOut !== undefined || c.engine) {
-        // con 🤙 la otra mano apunta y la «T» es de dos manos: hace falta el reconocedor de dos manos
-        const wanted = twoGestures || timeOutOn || engine.config.windowSwitch;
-        if (wanted !== twoWanted) {
-          twoWanted = wanted;
-          void syncTwoHandLandmarker();
-        }
-      }
+      if (c.twoHand || c.timeOut !== undefined || c.engine) syncTwoWanted();
       if (c.controlHand) controlPref = c.controlHand;
       if (c.customGestures) {
         customGestures = c.customGestures;

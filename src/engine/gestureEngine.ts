@@ -5,6 +5,7 @@ import { SwipeDetector } from "./swipe";
 import { VolumeKnob } from "./volumeKnob";
 import { KeySnap } from "./keyMagnet";
 import { DwellClicker } from "./dwell";
+import { Magnifier } from "./magnifier";
 import {
   Action,
   CalibrationRect,
@@ -103,6 +104,9 @@ export class GestureEngine {
   private clutchCount = 0;
   private clutching = false;
   private readonly dwell = new DwellClicker((a, b) => this.screenDist(a, b));
+  private readonly mag = new Magnifier((a, b) => this.screenDist(a, b));
+  /** la lupa se atendió en este cuadro (si no, otro gesto tomó el cursor y se cierra) */
+  private magStepped = false;
   private rightOpenCount = 0;
   private ratioHist: number[] = [];
   private middleHist: number[] = [];
@@ -275,6 +279,7 @@ export class GestureEngine {
   /** Igual que `update`, con las características ya calculadas (el worker las comparte). */
   updateFeatures(features: HandFeatures | null, tMs: number): EngineOutput {
     const actions: Action[] = [];
+    this.magStepped = false;
 
     if (!this.enabled) {
       return this.output(actions, features);
@@ -448,6 +453,7 @@ export class GestureEngine {
     }
 
     this.stepDwell(actions, fp, tMs);
+    this.stepMagnifier(actions, fp, tMs);
 
     this.prevFiltered = fp;
     return this.output(actions, features, pointer, ratio);
@@ -666,6 +672,20 @@ export class GestureEngine {
 
     this.applyGain(fp, dt);
 
+    // Lupa abierta: la mano mueve el cursor más lento y solo dentro de la zona ampliada (sin imán).
+    if (this.mag.active) {
+      const p = this.mag.map(fp, speed, t);
+      if (p) {
+        this.uiSnap.reset();
+        this.emitMove(actions, p);
+        this.record(t, p);
+        if (restingTap && this.tap) this.tap.pos = p;
+        return;
+      }
+      // se cerró: el cursor sigue desde donde quedó, sin saltar a donde señala la mano
+      if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+    }
+
     // Teclado en pantalla abierto: dentro de su área, el cursor se engancha al centro de la tecla.
     const free = this.constrain({ x: fp.x + this.offset.x, y: fp.y + this.offset.y });
     let target = this.keySnap.apply(free, this.cfg.keyMagnet, this.cfg.layout.aspect);
@@ -701,6 +721,35 @@ export class GestureEngine {
     if (pos) {
       actions.push({ type: "leftDown", x: pos.x, y: pos.y }, { type: "leftUp" });
       this.afterGestureClick(pos, fp, t, 0, false);
+    }
+  }
+
+  /**
+   * Lupa de precisión: abre con el cursor libre y quieto; se cierra con un clic o cuando el cursor
+   * deja de estar libre (botón apretado, scroll, otro gesto). Al cerrarse, el desfase se reancla
+   * para que el cursor no salte.
+   */
+  private stepMagnifier(actions: Action[], fp: Vec2, t: number): void {
+    this.magStepped = true;
+    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    const clicked = actions.some((a) => a.type === "leftDown" || a.type === "rightClick" || a.type === "middleClick");
+    const free =
+      this.cfg.magnifier &&
+      !this.cfg.dwellClick &&
+      this.state === "pointing" &&
+      !this.clutching &&
+      this.keySnap.key < 0 &&
+      this.cursor !== null;
+    if (clicked || !free) {
+      const was = this.mag.active;
+      this.mag.hold(this.cursor);
+      if (was && this.cursor && this.state === "pointing") this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
+      return;
+    }
+    // un toque en curso (pulgar y medio, chasquido) no abre la lupa, pero tampoco la cierra
+    if (tapBusy || t < this.settleUntil) return;
+    if (this.mag.watch(this.cursor!, fp, t, this.cfg.layout, this.cfg.magnifierLevel)) {
+      this.dwell.reset(this.cursor);
     }
   }
 
@@ -977,6 +1026,7 @@ export class GestureEngine {
     this.suspendUntil = 0;
     this.swipe.reset();
     this.dwell.reset(this.cursor);
+    this.mag.close(null);
     this.fistCount = 0;
     this.notFistCount = 0;
     this.fistBlocked = false;
@@ -1074,6 +1124,12 @@ export class GestureEngine {
   }
 
   private output(actions: Action[], f: HandFeatures | null, pointer?: Vec2, ratio?: number): EngineOutput {
+    // con la mano a la vista, si la lupa no se atendió es que otro gesto tomó el cursor (dos manos,
+    // perilla, deslizar): se cierra. Un cuadro sin mano (dentro del margen de pérdida) no la cierra.
+    if (this.mag.active && (!this.enabled || (f && !this.magStepped))) {
+      this.mag.close(this.cursor);
+      if (this.cursor && this.prevFiltered) this.offset = { x: this.cursor.x - this.prevFiltered.x, y: this.cursor.y - this.prevFiltered.y };
+    }
     return {
       actions,
       state: this.state,
@@ -1082,7 +1138,10 @@ export class GestureEngine {
       pinchRatio: ratio ?? (f ? f.pinchRatio : null),
       armed: this.armed,
       // el anillo alrededor del cursor también muestra el desbloqueo de la perilla
-      dwell: this.knob.phase === "arming" ? this.knob.progress : this.dwell.progress,
+      // el anillo muestra también cuánto falta para la lupa
+      // (solo la segunda mitad: cada pausa corta del cursor no tiene que dibujar el anillo)
+      dwell: this.knob.phase === "arming" ? this.knob.progress : Math.max(this.dwell.progress, Math.max(0, (this.mag.progress - 0.4) / 0.6)),
+      magnifier: this.mag.view,
       approach: !f || !this.enabled ? 0 : this.buttonDown ? 1 : this.state === "pointing" ? this.approach : 0,
     };
   }

@@ -167,16 +167,18 @@ function RecorderPanel({ s }: { s: PipelineState }) {
         <>
           <div className="practice-current">
             <span className="muted small">
-              Pose {r.index + 1} de {r.total} · {r.phase === "prep" ? "preparate" : "grabando"}
+              Paso {r.index + 1} de {r.total} · {r.phase === "prep" ? "preparate" : "grabando"}
             </span>
             <strong>{r.pose.title}</strong>
             <p>{r.pose.instruction}</p>
             <p className="muted small">
               {r.phase === "prep"
                 ? "Poné la mano en posición; en un momento empieza a grabar."
-                : r.handVisible
-                  ? "Sostenela y mové la mano despacio: un poco a los costados, más cerca y más lejos, girándola apenas."
-                  : "No veo tu mano: ponela frente a la cámara (el tiempo no corre sin mano)."}
+                : !r.handVisible
+                  ? "No veo tu mano: ponela frente a la cámara (el tiempo no corre sin mano)."
+                  : r.pose.motion
+                    ? "Repetí el movimiento completo hasta que se llene la barra."
+                    : "Sostenela y mové la mano despacio: un poco a los costados, más cerca y más lejos, girándola apenas."}
             </p>
             <div className="practice-bar">
               <div style={{ width: `${Math.round(r.progress * 100)}%` }} />
@@ -197,7 +199,9 @@ function RecorderPanel({ s }: { s: PipelineState }) {
             <strong>Listo: {res.samples} cuadros grabados.</strong>
             <p className="muted small">
               Cuántos cuadros de cada pose reconocen las reglas actuales (sin tiempos ni histéresis, así que es una
-              aproximación). Lo bajo es lo que un modelo entrenado con tus muestras podría mejorar.
+              aproximación). Los movimientos (perilla y aplauso) se pasan enteros por el mismo detector que usa la app:
+              en la perilla cuenta qué parte de los pasos fue hacia el lado pedido, y en el aplauso cuántos de 3 se
+              reconocieron (solo con la vista, sin micrófono).
             </p>
           </div>
           <table className="pose-scores">
@@ -205,7 +209,7 @@ function RecorderPanel({ s }: { s: PipelineState }) {
               <tr>
                 <th>Pose</th>
                 <th>Reconocida</th>
-                <th>La confunde con</th>
+                <th>La confunde con / detalle</th>
               </tr>
             </thead>
             <tbody>
@@ -216,9 +220,11 @@ function RecorderPanel({ s }: { s: PipelineState }) {
                     {Math.round(p.hit * 100)} % <span className="muted small">({p.frames})</span>
                   </td>
                   <td className="muted">
-                    {p.confused && p.confusedShare >= 0.05
-                      ? `${POSE_TITLE[p.confused]} (${Math.round(p.confusedShare * 100)} %)`
-                      : "—"}
+                    {p.detail
+                      ? p.detail
+                      : p.confused && p.confusedShare >= 0.05
+                        ? `${POSE_TITLE[p.confused]} (${Math.round(p.confusedShare * 100)} %)`
+                        : "—"}
                   </td>
                 </tr>
               ))}
@@ -847,6 +853,27 @@ export function App() {
                 format={(v) => `${Math.round(v * 100)} %`}
                 ends={["Chico", "Grande"]}
                 onChange={(v) => pipeline.setSetting("cursorHaloSize", v)}
+              />
+            )}
+            <Toggle k="magnifier" s={s}>
+              Lupa de precisión: con el cursor quieto un momento, la zona de alrededor se amplía y la mano mueve el
+              cursor más lento ahí, para botones e íconos chicos. Se cierra con el clic o moviendo la mano rápido
+            </Toggle>
+            {st.magnifier && st.dwellClick && (
+              <p className="warn small">
+                Con el clic por permanencia prendido la lupa no se abre (las dos cuentan el cursor quieto).
+              </p>
+            )}
+            {st.magnifier && (
+              <Slider
+                label="Aumento de la lupa"
+                value={st.magnifierLevel}
+                min={1.5}
+                max={4}
+                step={0.5}
+                format={(v) => `${v.toLocaleString("es-AR")}×`}
+                ends={["Poco", "Mucho (más lento)"]}
+                onChange={(v) => pipeline.setSetting("magnifierLevel", v)}
               />
             )}
             <Toggle k="uiMagnet" s={s}>

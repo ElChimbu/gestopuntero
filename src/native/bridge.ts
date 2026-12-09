@@ -296,6 +296,15 @@ export const native = {
     return isTauri ? tauriInvoke("cursor_halo", { state, approach, size }) : Promise.resolve();
   },
 
+  /**
+   * Lupa de precisión (lupa de pantalla completa de Windows): zona del escritorio virtual (0..1) y
+   * aumento; null la cierra. Mientras está abierta hay que repetirla cada cuadro: si deja de
+   * llegar (worker trabado, app cerrada de golpe), Rust la cierra sola.
+   */
+  setMagnifier(view: { x: number; y: number; w: number; h: number; level: number } | null): Promise<void> {
+    return isTauri ? tauriInvoke("set_magnifier", { view }) : Promise.resolve();
+  },
+
   setMuteOthers(on: boolean): Promise<void> {
     return isTauri ? tauriInvoke("set_mute_others", { on }) : Promise.resolve();
   },

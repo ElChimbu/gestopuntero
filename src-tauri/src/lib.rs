@@ -3,6 +3,7 @@
 //! monitores, indicador en pantalla y estado de pausa (fuente de verdad).
 
 mod cursor_overlay;
+mod magnifier;
 mod foreground;
 mod keyboard;
 #[cfg(windows)]
@@ -176,6 +177,10 @@ fn set_control(app: &AppHandle, on: bool, source: &'static str) {
     }
     state.enabled.store(on, Ordering::SeqCst);
     state.executor.set_enabled(on);
+    if !on {
+        // en pausa no queda la pantalla ampliada
+        magnifier::close();
+    }
     if let Some(item) = state.toggle_item.lock().unwrap().as_ref() {
         let _ = item.set_text(if on { "Pausar control" } else { "Activar control" });
     }
@@ -219,6 +224,7 @@ fn quit(app: &AppHandle) {
     state.enabled.store(false, Ordering::SeqCst);
     state.executor.set_enabled(false);
     state.executor.release_all_blocking(Duration::from_millis(300));
+    magnifier::shutdown();
     if let Some(svc) = state.hotkey_service.get() {
         svc.stop();
     }
@@ -755,6 +761,7 @@ pub fn run() {
             get_foreground_app,
             cursor_overlay::dwell_indicator,
             cursor_overlay::cursor_halo,
+            magnifier::set_magnifier,
             set_minicam,
             minicam_close,
             keyboard_show,

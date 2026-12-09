@@ -55,6 +55,29 @@ describe("deslizar con dos dedos: apagado por defecto", () => {
   });
 });
 
+describe("lupa de precisión guardada", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stub = (v: unknown) =>
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(v), setItem: () => {} });
+
+  it("una config vieja sin la lupa la deja apagada, con el aumento por defecto", () => {
+    const old = { ...DEFAULT_SETTINGS } as Partial<typeof DEFAULT_SETTINGS>;
+    delete old.magnifier;
+    delete old.magnifierLevel;
+    stub(old);
+    const s = loadSettings();
+    expect(s.magnifier).toBe(false);
+    expect(s.magnifierLevel).toBe(2.5);
+  });
+
+  it("un aumento fuera de rango se acota", () => {
+    stub({ ...DEFAULT_SETTINGS, magnifierLevel: 12 });
+    expect(loadSettings().magnifierLevel).toBe(4);
+    stub({ ...DEFAULT_SETTINGS, magnifierLevel: "x" });
+    expect(loadSettings().magnifierLevel).toBe(2.5);
+  });
+});
+
 describe("cara del admin guardada", () => {
   afterEach(() => vi.unstubAllGlobals());
   const store = (data: Record<string, string>) =>
