@@ -203,7 +203,7 @@ export function ruleLabel(f: HandFeatures, th: { pinchClose: number; triggerClos
   if (f.fist) return "fist";
   if (f.pinchRatio < th.pinchClose) return "pinch";
   if (f.middlePinchRatio < th.pinchClose) return "middleTap";
-  if (f.ringPinchRatio < th.pinchClose) return "ringTap";
+  if (f.ringPinchRatio < th.pinchClose && !f.vPose) return "ringTap";
   if (f.callPose) return "call";
   if (f.clawPose) return "claw";
   if (f.vPose) return "v";

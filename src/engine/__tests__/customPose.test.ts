@@ -159,7 +159,7 @@ describe("registro por zonas (como una huella)", () => {
 
   it("con una sola toma de frente, la mano muy girada (deformada como en la cámara) no la reconoce", () => {
     const g = [gesture(ROCK)];
-    for (const v of [{ yaw: 40 }, { pitch: 35 }]) {
+    for (const v of [{ yaw: 50 }, { pitch: 45 }]) {
       const r = read({ ...ROCK, ...v }, true);
       expect(matchGesture(g, r.d, r.label), JSON.stringify(v)).toBe(-1);
     }

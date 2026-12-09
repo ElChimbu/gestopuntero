@@ -37,7 +37,11 @@ export const COOLDOWN_MS = 1200;
 /** la palma tiene que estar casi quieta (palmas por segundo) */
 export const STILL_PALMS_PER_S = 0.9;
 /** umbral de parecido: piso, techo y cuántas veces la dispersión de lo grabado */
-const THR_MIN = 0.35;
+// piso medido con manos reales: entre sesiones distintas (luz, distancia, otra mano) la misma postura
+// queda a 0,4–0,7; con 0,6 la reconoce ~80 % de los cuadros y otras posturas caen dentro ~1 %
+const THR_MIN = 0.6;
+/** el uso normal grabado puede bajar el umbral hasta acá (más estricto que el piso) */
+const THR_NEG_MIN = 0.35;
 const THR_MAX = 1.2;
 const THR_SPREAD = 2.5;
 /** fracción de la distancia entre zonas que se tolera (un ángulo intermedio queda a mitad de camino) */
@@ -322,8 +326,8 @@ export function buildTemplate(samples: readonly PoseSample[], opts: BuildOptions
     // el 10 % más cercano: alguna vez se pudo haber hecho el gesto sin querer mientras se grababa
     const cap = ds[Math.floor(ds.length * 0.1)] * NEG_MARGIN;
     if (cap < threshold) {
-      threshold = Math.max(THR_MIN, cap);
-      nearNegatives = cap < THR_MIN;
+      threshold = Math.max(THR_NEG_MIN, cap);
+      nearNegatives = cap < THR_NEG_MIN;
     }
   }
   return {

@@ -65,8 +65,17 @@ export interface HandFeatures {
   handedness: Handedness | null;
 }
 
-const EXTENDED_CURL = 0.32;
+// Medidos con manos reales (Documentos\GestoPuntero\muestras): un índice que apunta da 0,28–0,42 de
+// flexión con la imagen; una pinza, 0,48 o más.
+const EXTENDED_CURL = 0.4;
 const CURLED_CURL = 0.55;
+/**
+ * El pulgar llega peor a la punta del medio y del anular que a la del índice: con manos reales el
+ * toque queda en 0,3–0,6 palmas (la pinza, en 0,27–0,35). Estas relaciones se llevan a la escala de
+ * la pinza para compararlas con el mismo umbral.
+ */
+export const MIDDLE_TAP_SCALE = 0.72;
+export const RING_TAP_SCALE = 0.6;
 
 function sub(a: Vec3, b: Vec3): Vec3 {
   return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
@@ -107,11 +116,11 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
   const lm = frame.landmarks;
   if (!lm || lm.length < 21) return null;
   const aspect = frame.aspect > 0 ? frame.aspect : 4 / 3;
-  const world = frame.world && frame.world.length >= 21 ? frame.world : null;
-
-  // Puntos para geometría 3D: "world" de MediaPipe (metros, no dependen de la perspectiva).
-  // Sin ellos, aproximamos con la imagen corrigiendo el aspecto.
-  const P: Vec3[] = world ?? lm.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect }));
+  // Geometría con los puntos de la imagen (y su profundidad relativa), corrigiendo el aspecto. Los
+  // puntos 3D en metros («world») parecían mejores en teoría, pero con cámaras reales deforman los
+  // dedos: un índice que apunta con los otros cerrados lo dan medio doblado y alejan el pulgar del
+  // dedo que toca. Con cuatro sesiones grabadas, la imagen acierta mucho más (ver README).
+  const P: Vec3[] = lm.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect }));
   const d3 = (a: number, b: number) => len(sub(P[a], P[b]));
 
   // Tamaño de palma robusto: promedia ancho y largo, así una mano de perfil o inclinada
@@ -196,7 +205,8 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
   const pinkyPose = curl.pinky < 0.4 && curl.index > 0.5 && curl.middle > 0.5 && curl.ring > 0.45;
   // «Llamame» 🤙: tolerante como la «L» (el pulgar real se abre menos que en una foto), pero con
   // el índice bien cerrado para no confundirse con la pistola ni con apuntar.
-  const callPose = pinkyPose && thumbStraight && thumbReach > 0.7;
+  // (con el índice y el medio bien cerrados: una garra con el meñique suelto no es 🤙)
+  const callPose = pinkyPose && thumbStraight && thumbReach > 0.7 && curl.index > 0.75 && curl.middle > 0.75;
 
   // «Garra» (perilla): dedos a medio cerrar, con las puntas lejos de la palma (no es un puño) y el
   // pulgar enfrentado pero sin tocar el índice (no es una pinza).
@@ -222,8 +232,8 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     palmLength,
     aspect,
     pinchRatio,
-    middlePinchRatio: d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale,
-    ringPinchRatio: d3(LM.THUMB_TIP, LM.RING_TIP) / palmScale,
+    middlePinchRatio: (d3(LM.THUMB_TIP, LM.MIDDLE_TIP) / palmScale) * MIDDLE_TAP_SCALE,
+    ringPinchRatio: (d3(LM.THUMB_TIP, LM.RING_TIP) / palmScale) * RING_TAP_SCALE,
     triggerRatio: segmentDist(P[LM.THUMB_TIP], P[LM.INDEX_MCP], P[LM.INDEX_PIP]) / palmScale,
     curl,
     indexReach,

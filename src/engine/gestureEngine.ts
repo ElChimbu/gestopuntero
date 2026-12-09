@@ -547,8 +547,8 @@ export class GestureEngine {
     const tapFree = this.tapArmed && t >= this.tapBlockedUntil;
     let contact: "index" | "middle" | "ring" | null = null;
     const tapContact = (m: number): "middle" | "ring" | null =>
-      // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho.
-      m === middleRatio ? "middle" : cfg.swipe && f.vPose ? null : "ring";
+      // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho (con o sin deslizar).
+      m === middleRatio ? "middle" : f.vPose ? null : "ring";
     if (pistol) {
       // Gatillo: el pulgar baja contra el costado del índice, que sigue apuntando. La pinza no
       // hace clic en este modo; los toques con medio y anular siguen, y gana el dedo más cerca.
