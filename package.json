@@ -1,7 +1,7 @@
 {
   "name": "gestopuntero",
   "private": true,
-  "version": "0.4.5",
+  "version": "0.4.6",
   "type": "module",
   "scripts": {
     "assets": "node scripts/prepare-mediapipe.mjs",
