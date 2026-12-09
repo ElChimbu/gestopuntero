@@ -105,7 +105,8 @@ describe("deslizar con dos dedos", () => {
   it("un clic central sigue funcionando aunque el medio quede extendido al soltar", () => {
     const h = new Harness({ swipe: true });
     h.hand({ x: 0.5, y: 0.5 }, 12);
-    h.hand({ x: 0.5, y: 0.5, middlePinch: 0.15 }, 4);
+    // el toque real: medio casi estirado contra el pulgar (con los tres dedos doblados es el pulgar apoyado al apuntar)
+    h.hand({ x: 0.5, y: 0.5, middlePinch: 0.15, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } }, 4);
     h.hand({ x: 0.5, y: 0.5, ...V }, 8);
     expect(of(h.log, "middleClick")).toHaveLength(1);
   });

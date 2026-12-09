@@ -316,7 +316,9 @@ export class GestureEngine {
     // Para el retroceso del clic cuenta el primer cuadro en que los dedos empiezan a cerrarse: la
     // mediana llega un cuadro tarde (~70 ms a 14 fps) y en ese cuadro la mano ya se corrió.
     this.pressOnset = Math.min(this.press, this.pistol ? features.triggerRatio : features.pinchRatio);
-    this.approach = this.clickApproach(middleRatio, ringRatio);
+    this.approach = features.thumbResting
+      ? this.clickApproach(Infinity, Infinity)
+      : this.clickApproach(middleRatio, ringRatio);
 
     const pointer = this.stablePointer(features, ratio);
     const unit = mapToUnit(pointer, this.calib);
@@ -557,7 +559,8 @@ export class GestureEngine {
     let contact: "index" | "middle" | "ring" | null = null;
     const tapContact = (m: number): "middle" | "ring" | null =>
       // En la «V» el pulgar suele sujetar el anular: eso no es clic derecho (con o sin deslizar).
-      m === middleRatio ? "middle" : f.vPose ? null : "ring";
+      // Apuntando con el pulgar apoyado sobre el medio o el anular doblados tampoco es un toque.
+      f.thumbResting ? null : m === middleRatio ? "middle" : f.vPose ? null : "ring";
     if (pistol) {
       // Gatillo: el pulgar baja contra el costado del índice, que sigue apuntando. La pinza no
       // hace clic en este modo; los toques con medio y anular siguen, y gana el dedo más cerca.

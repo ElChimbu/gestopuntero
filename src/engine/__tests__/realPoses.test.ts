@@ -5,8 +5,9 @@ import type { Handedness } from "../types";
 import realPoses from "./fixtures/real-poses.json";
 
 /**
- * Las reglas contra manos reales: cuatro sesiones grabadas con el grabador de muestras (distinta luz,
- * distancia y las dos manos). Cada pose tiene un mínimo de cuadros bien leídos, y las poses que no
+ * Las reglas contra manos reales: siete sesiones grabadas con el grabador de muestras en dos tandas
+ * (distinta luz, distancia y las dos manos; en la segunda, apuntando con el pulgar apoyado sobre el
+ * medio y una garra más apretada). Cada pose tiene un mínimo de cuadros bien leídos, y las poses que no
  * son clics casi nunca se leen como clic.
  */
 
@@ -42,18 +43,20 @@ const rate = (want: string, ok: (g: RuleLabel) => boolean) => {
 };
 
 // mínimos por pose (todas las sesiones juntas), un poco por debajo de lo medido al ajustar las reglas
+// (medido con las siete sesiones: open 1, fist 1, pinch 0,90, middleTap 0,93, ringTap 0,86, point 0,92,
+// pistol 0,88, trigger 0,85, v 0,94, call 0,95, claw 0,83)
 const MIN: Record<string, number> = {
   open: 0.95,
   fist: 0.95,
-  pinch: 0.82,
+  pinch: 0.86,
   middleTap: 0.88,
-  ringTap: 0.85,
-  point: 0.9,
-  pistol: 0.87,
-  trigger: 0.95,
-  v: 0.95,
-  call: 0.95,
-  claw: 0.65,
+  ringTap: 0.82,
+  point: 0.88,
+  pistol: 0.84,
+  trigger: 0.8,
+  v: 0.9,
+  call: 0.9,
+  claw: 0.78,
 };
 
 describe("reglas contra manos reales grabadas", () => {

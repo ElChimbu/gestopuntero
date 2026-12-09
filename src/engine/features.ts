@@ -53,6 +53,8 @@ export interface HandFeatures {
   pinkyPose: boolean;
   /** «garra»: los cuatro dedos curvados a medias y separados del pulgar, como agarrando una perilla */
   clawPose: boolean;
+  /** apuntando con el pulgar apoyado sobre el medio o el anular doblados: no es un toque */
+  thumbResting: boolean;
   /**
    * giro de la mano en la imagen espejada (radianes): ángulo de la línea muñeca → nudillo del
    * medio respecto de la vertical. Positivo = horario, como lo ve el usuario.
@@ -69,6 +71,10 @@ export interface HandFeatures {
 // flexión con la imagen; una pinza, 0,48 o más.
 const EXTENDED_CURL = 0.4;
 const CURLED_CURL = 0.55;
+/** en un puño el pulgar queda cerca del índice (manos reales: ≤ 0,4; en la garra, ≥ 0,9) */
+const FIST_THUMB = 0.7;
+/** con todos los dedos así de cerrados es puño aunque el pulgar quede afuera */
+const FIST_FULL_CURL = 0.85;
 /**
  * El pulgar llega peor a la punta del medio y del anular que a la del índice: con manos reales el
  * toque queda en 0,3–0,6 palmas (la pinza, en 0,27–0,35). Estas relaciones se llevan a la escala de
@@ -176,7 +182,15 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
   const ringExtended = curl.ring < EXTENDED_CURL;
   const pinkyExtended = curl.pinky < EXTENDED_CURL;
   const others = [curl.middle, curl.ring, curl.pinky];
-  const fist = others.every((c) => c > CURLED_CURL) && curl.index > CURLED_CURL && indexReach < 0.8;
+  // Puño: dedos cerrados y el pulgar cerrado sobre ellos. Con manos reales una garra apretada dobla
+  // los dedos tanto como un puño flojo (0,6–0,8), pero deja el pulgar lejos del índice: eso no es
+  // un puño, salvo con los dedos del todo cerrados (un puño con el pulgar afuera).
+  const thumbToIndex = d3(LM.THUMB_TIP, LM.INDEX_TIP) / palmScale;
+  const fist =
+    others.every((c) => c > CURLED_CURL) &&
+    curl.index > CURLED_CURL &&
+    indexReach < 0.8 &&
+    (thumbToIndex < FIST_THUMB || [curl.index, ...others].every((c) => c > FIST_FULL_CURL));
   const open = [indexExtended, middleExtended, ringExtended, pinkyExtended].filter(Boolean).length >= 3;
 
   const indexDir = dir2(LM.INDEX_MCP, LM.INDEX_TIP);
@@ -217,9 +231,19 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
       d3(LM.RING_TIP, LM.RING_MCP) +
       d3(LM.PINKY_TIP, LM.PINKY_MCP)) /
     (4 * palmScale);
-  const pinchRatio = d3(LM.THUMB_TIP, LM.INDEX_TIP) / palmScale;
+  const pinchRatio = thumbToIndex;
+  // Con manos reales una garra apretada llega a 0,8 de flexión y deja las puntas a 0,5 palmas de los
+  // nudillos, casi como un puño flojo; lo que la separa es el pulgar, enfrentado y lejos (garra
+  // ≥ 1,07 palmas del nudillo del índice, puño ≤ 0,51).
   const clawPose =
-    fingers.every((c) => c > 0.25 && c < 0.78) && tipsOut > 0.6 && pinchRatio > 0.55 && thumbReach > 0.55;
+    fingers.every((c) => c > 0.25 && c < 0.85) && tipsOut > 0.45 && pinchRatio > 0.55 && thumbReach > 0.8;
+
+  // Pulgar apoyado al apuntar: con el índice estirado y el medio, el anular y el meñique doblados,
+  // el pulgar descansa sobre el medio o el anular y queda tan cerca de sus puntas como en un toque.
+  // En un toque real el dedo que toca está a medio doblar (manos reales: medio 0,59–0,72 con el
+  // anular y el meñique estirados; anular 0,58–0,67 con el medio estirado), no los tres cerrados.
+  const thumbResting =
+    curl.index < EXTENDED_CURL && curl.middle > 0.7 && curl.ring > 0.6 && curl.pinky > 0.6;
 
   const up = dir2(LM.WRIST, LM.MIDDLE_MCP);
   const handRoll = Math.atan2(up.x, -up.y);
@@ -250,6 +274,7 @@ export function computeFeatures(frame: HandFrame, tipWeight: number): HandFeatur
     callPose,
     pinkyPose,
     clawPose,
+    thumbResting,
     handRoll,
     indexDir,
     thumbDir,

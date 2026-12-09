@@ -610,3 +610,24 @@ describe("cursor visible: qué tan cerca está el clic", () => {
     expect(h.engine.update(synthHand({ ...CENTER, pinch: 0.5 }), (h.t += FRAME_MS)).approach).toBe(0);
   });
 });
+
+describe("pulgar apoyado al apuntar", () => {
+  it("apoyar y levantar el pulgar sobre el medio doblado no hace clic central ni chasquido", () => {
+    const h = new Harness({ clickMode: "both", middleClick: true, rightClick: true });
+    h.hand({ ...CENTER, pinch: 1.2 }, 12);
+    for (let rep = 0; rep < 4; rep++) {
+      // pose de apuntar (medio, anular y meñique doblados) con el pulgar sobre el medio
+      h.hand({ ...CENTER, middlePinch: 0.15 }, 6);
+      h.hand({ ...CENTER }, 6);
+    }
+    expect(h.log.some((a) => a.type === "middleClick" || a.type === "leftDown" || a.type === "rightClick")).toBe(false);
+  });
+
+  it("el mismo toque con el medio casi estirado sí es un clic central", () => {
+    const h = new Harness({ clickMode: "both", middleClick: true });
+    h.hand({ ...CENTER, pinch: 1.2 }, 12);
+    h.hand({ ...CENTER, middlePinch: 0.15, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } }, 4);
+    h.hand({ ...CENTER, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } }, 8);
+    expect(h.log.filter((a) => a.type === "middleClick")).toHaveLength(1);
+  });
+});

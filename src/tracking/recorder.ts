@@ -260,8 +260,8 @@ export type RuleLabel = PoseLabel | "other";
 export function ruleLabel(f: HandFeatures, th: { pinchClose: number; triggerClose: number }): RuleLabel {
   if (f.fist) return "fist";
   if (f.pinchRatio < th.pinchClose) return "pinch";
-  if (f.middlePinchRatio < th.pinchClose) return "middleTap";
-  if (f.ringPinchRatio < th.pinchClose && !f.vPose) return "ringTap";
+  if (f.middlePinchRatio < th.pinchClose && !f.thumbResting) return "middleTap";
+  if (f.ringPinchRatio < th.pinchClose && !f.vPose && !f.thumbResting) return "ringTap";
   if (f.callPose) return "call";
   if (f.clawPose) return "claw";
   if (f.vPose) return "v";
