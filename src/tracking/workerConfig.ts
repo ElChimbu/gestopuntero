@@ -19,7 +19,7 @@ export function wantsTwoHands(settings: Settings): boolean {
 }
 
 export function workerConfig(settings: Settings, layout: ScreenLayout): Extract<ToWorker, { type: "config" }> {
-  // el modo simple manda sobre los perfiles por aplicación (un perfil no vuelve a prender el chasquido)
+  // el modo simple manda sobre los perfiles por aplicación (un perfil no vuelve a prender un gesto apagado)
   const st = effectiveSettings(settings);
   const th = pinchThresholds(st.pinchClose);
   const engine: Partial<EngineConfig> = {
@@ -38,7 +38,6 @@ export function workerConfig(settings: Settings, layout: ScreenLayout): Extract<
     scrollInertia: st.scrollInertia,
     rightClick: st.rightClick,
     middleClick: st.middleClick,
-    clickMode: st.clickMode,
     swipe: st.swipe,
     windowSwitch: st.windowSwitch,
     volumeKnob: st.volumeKnob,

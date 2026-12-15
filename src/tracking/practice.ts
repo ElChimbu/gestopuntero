@@ -1,4 +1,4 @@
-import type { Action, ClickMode, EngineState, Vec2 } from "../engine/types";
+import type { Action, EngineState, Vec2 } from "../engine/types";
 
 /**
  * Práctica guiada: pide cada gesto, muestra si salió y ajusta la sensibilidad de la pinza a la
@@ -10,7 +10,6 @@ export type StepId =
   | "open"
   | "pinchHold"
   | "pinchClick"
-  | "snap"
   | "middle"
   | "right"
   | "fist"
@@ -34,7 +33,6 @@ export interface PracticeStep {
 }
 
 export interface PracticeOptions {
-  clickMode: ClickMode;
   middleClick: boolean;
   rightClick: boolean;
   clap: boolean;
@@ -123,8 +121,6 @@ export class PracticeSession {
 
   constructor(o: PracticeOptions) {
     this.desktopPx = o.desktopPx && o.desktopPx.w > 0 && o.desktopPx.h > 0 ? o.desktopPx : { w: 1920, h: 1080 };
-    const pinchMode = o.clickMode === "pinch" || o.clickMode === "both";
-    const snapMode = o.clickMode === "snap" || o.clickMode === "both";
     const all: (Omit<PracticeStep, "count" | "status"> & { when: boolean })[] = [
       {
         id: "open",
@@ -144,25 +140,17 @@ export class PracticeSession {
       },
       {
         id: "pinchClick",
-        when: pinchMode,
+        when: true,
         title: "Clic con pinza",
         instruction: "Hacé dos clics: juntá pulgar e índice y separalos enseguida, dos veces.",
         hint: "Abrí bien los dedos entre un clic y otro.",
         needed: 2,
       },
       {
-        id: "snap",
-        when: snapMode,
-        title: "Chasquido",
-        instruction: "Chasqueá los dedos dos veces (pulgar contra el medio).",
-        hint: "Apoyá primero el pulgar en la punta del medio un instante y después chasqueá; de frente a la cámara funciona mejor.",
-        needed: 2,
-      },
-      {
         id: "middle",
         when: o.middleClick,
         title: "Clic central",
-        instruction: "Tocá el pulgar con el dedo medio y separalos suavemente, sin chasquear.",
+        instruction: "Tocá el pulgar con el dedo medio y separalos enseguida.",
         hint: "El toque tiene que ser breve (menos de medio segundo).",
         needed: 1,
       },
@@ -317,10 +305,6 @@ export class PracticeSession {
         break;
       case "precision":
         this.precisionFrame(s, f);
-        break;
-      case "snap":
-        // el chasquido emite pulsación y liberación juntas, sin pasar por la pinza
-        if (has("leftDown") && has("leftUp") && f.state === "pointing") this.hit(s);
         break;
       case "middle":
         if (has("middleClick")) this.hit(s);

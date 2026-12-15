@@ -3,12 +3,14 @@ import type { MonitorInfo } from "../native/bridge";
 import { pipeline, type PipelineState } from "../tracking/pipeline";
 import type { Settings } from "../tracking/settings";
 import { effectiveSettings } from "../tracking/simpleMode";
-import type { PrecisionResult } from "../tracking/practice";
 import { PROFILE_IDS, PROFILE_NAMES, type ProfileMode } from "../tracking/profiles";
 import { appName, type AppProfile } from "../tracking/appProfiles";
 import { MATCH_MAX } from "../engine/faceId";
 import { POSES, type PoseLabel, type RuleLabel } from "../tracking/recorder";
 import { Preview } from "./Preview";
+import { PracticePanel } from "./PracticePanel";
+import { Tutorial } from "./Tutorial";
+import { FaceProbePanel } from "./FaceProbePanel";
 import { CustomGesturesCard } from "./CustomGestures";
 
 function useStore(): PipelineState {
@@ -116,38 +118,6 @@ function AdminFacePanel({ s }: { s: PipelineState }) {
   );
 }
 
-function PrecisionResultView({
-  r,
-  clickMode,
-  precisionGain,
-}: {
-  r: PrecisionResult;
-  clickMode: Settings["clickMode"];
-  precisionGain: boolean;
-}) {
-  // Si el cursor ya tiembla tanto como se corre el clic, el problema es el temblor, no el gesto.
-  const shaky = r.jitterPx >= r.medianPx * 0.8;
-  return (
-    <div className="precision">
-      <p>
-        Con <strong>{CLICK_LABEL[clickMode]}</strong>, el clic cae adentro de íconos de{" "}
-        <strong>{r.targetPx} px</strong> o más (4 de cada 5 veces).
-      </p>
-      <p className="muted small">
-        Se corre {r.medianPx} px típico, {r.worstPx} px el peor de {r.clicks} clics; el cursor quieto tiembla {r.jitterPx} px.
-      </p>
-      <p className="muted small">
-        {shaky
-          ? precisionGain
-            ? "El temblor pesa más que el gesto: subí el suavizado, acercate a la cámara o mejorá la luz."
-            : "El temblor pesa más que el gesto: activá «Precisión al mover lento» (en Puntero) o subí el suavizado, y volvé a medir."
-          : "El gesto corre más al cursor que el temblor: probá otro tipo de clic (en Ajustes) y volvé a medir."}
-      </p>
-    </div>
-  );
-}
-
-/** Práctica guiada: un paso a la vez, con lo que ve el motor en vivo. */
 const POSE_TITLE: Record<RuleLabel, string> = {
   ...(Object.fromEntries(POSES.map((p) => [p.id, p.title])) as Record<PoseLabel, string>),
   other: "nada reconocible",
@@ -199,9 +169,9 @@ function RecorderPanel({ s }: { s: PipelineState }) {
             <strong>Listo: {res.samples} cuadros grabados.</strong>
             <p className="muted small">
               Cuántos cuadros de cada pose reconocen las reglas actuales (sin tiempos ni histéresis, así que es una
-              aproximación). Los movimientos (perilla, aplauso, «T», 🤙, chasquido, marco y zoom) se pasan enteros por
-              el mismo detector que usa la app: en la perilla y el zoom cuenta qué parte de los pasos fue hacia el lado
-              pedido; en el aplauso, la «T», el chasquido y el marco, cuántos de 3 se reconocieron (el aplauso solo con
+              aproximación). Los movimientos (perilla, aplauso, «T», 🤙, marco y zoom) se pasan enteros por el mismo
+              detector que usa la app: en la perilla y el zoom cuenta qué parte de los pasos fue hacia el lado pedido;
+              en el aplauso, la «T» y el marco, cuántos de 3 se reconocieron (el aplauso solo con
               la vista, sin micrófono), y en 🤙, si se abrió el selector y cuántos de 6 pasos del pulgar reconoció.
             </p>
           </div>
@@ -254,81 +224,6 @@ function RecorderPanel({ s }: { s: PipelineState }) {
   );
 }
 
-function PracticePanel({ s }: { s: PipelineState }) {
-  const p = s.practice!;
-  const cur = p.steps[p.index];
-  const done = p.steps.filter((x) => x.status === "done").length;
-  return (
-    <section className="card practice">
-      <div className="card-head">
-        <h2>Práctica de gestos</h2>
-        <span className="muted small">El mouse no se mueve durante la práctica</span>
-      </div>
-      {p.finished ? (
-        <div className="practice-current">
-          <strong>
-            ¡Listo! {done} de {p.steps.length} gestos salieron.
-          </strong>
-          {p.measure.suggestedClose !== undefined && (
-            <p className="muted">
-              Sensibilidad de la pinza ajustada a tu mano: {p.measure.suggestedClose.toFixed(2)}.
-            </p>
-          )}
-          {p.measure.precision && (
-            <PrecisionResultView
-              r={p.measure.precision}
-              clickMode={s.settings.clickMode}
-              precisionGain={s.settings.precisionGain}
-            />
-          )}
-          {p.steps.some((x) => x.status === "skipped") && (
-            <p className="muted">Los gestos salteados podés practicarlos de nuevo cuando quieras.</p>
-          )}
-        </div>
-      ) : (
-        <div className="practice-current">
-          <span className="muted small">
-            Paso {p.index + 1} de {p.steps.length}
-          </span>
-          <strong>{cur.title}</strong>
-          <p>{cur.instruction}</p>
-          <div className="practice-bar">
-            <div style={{ width: `${Math.round(p.progress * 100)}%` }} />
-          </div>
-          {cur.needed > 1 && (
-            <span className="muted small">
-              {cur.count} de {cur.needed}
-            </span>
-          )}
-          {cur.id === "precision" && p.measure.precision && (
-            <span className="muted small">
-              Hasta ahora: el clic se corre {p.measure.precision.medianPx} px (peor {p.measure.precision.worstPx} px)
-            </span>
-          )}
-          {p.hint && <p className="warn small">{cur.hint}</p>}
-        </div>
-      )}
-      <ol className="practice-steps">
-        {p.steps.map((x) => (
-          <li key={x.id} className={x.status}>
-            {x.title}
-          </li>
-        ))}
-      </ol>
-      <div className="row">
-        {!p.finished && (
-          <button className="btn" onClick={() => pipeline.skipPracticeStep()}>
-            Saltar este paso
-          </button>
-        )}
-        <button className="btn btn-ghost" onClick={() => pipeline.stopPractice()}>
-          {p.finished ? "Cerrar" : "Terminar"}
-        </button>
-      </div>
-    </section>
-  );
-}
-
 /** Valor de un ajuste en un perfil de app: "" = igual que el ajuste general. */
 function OverrideSelect<T extends string | number | boolean>(props: {
   label: string;
@@ -356,11 +251,6 @@ function OverrideSelect<T extends string | number | boolean>(props: {
   );
 }
 
-const CLICK_LABEL: Record<Settings["clickMode"], string> = {
-  both: "chasquido o pinza",
-  snap: "solo chasquido",
-  pinch: "solo pinza",
-};
 
 function AppProfilesCard({ s }: { s: PipelineState }) {
   const st = s.settings;
@@ -422,13 +312,6 @@ function AppProfilesCard({ s }: { s: PipelineState }) {
                 general={`${Math.round(st.smoothing * 100)} %`}
                 options={[0.25, 0.4, 0.55, 0.7, 0.85].map((v) => ({ value: v, label: `${Math.round(v * 100)} %` }))}
                 onChange={(v) => upd(p, { smoothing: v })}
-              />
-              <OverrideSelect
-                label="Clic izquierdo"
-                value={p.clickMode}
-                general={CLICK_LABEL[st.clickMode]}
-                options={(["both", "snap", "pinch"] as const).map((v) => ({ value: v, label: CLICK_LABEL[v] }))}
-                onChange={(v) => upd(p, { clickMode: v })}
               />
             </div>
           )}
@@ -597,6 +480,9 @@ export function App() {
         </div>
       </header>
 
+      {s.tutorial ? (
+        <Tutorial s={s} />
+      ) : (
       <main className="layout">
         <section className="col-main">
           <div className="camera-row">
@@ -624,6 +510,8 @@ export function App() {
 
           {s.practice ? (
             <PracticePanel s={s} />
+          ) : s.faceProbe ? (
+            <FaceProbePanel s={s} />
           ) : s.recording || s.recordResult ? (
             <RecorderPanel s={s} />
           ) : (
@@ -656,6 +544,14 @@ export function App() {
                 </button>
                 <button
                   className="btn btn-sm btn-ghost"
+                  onClick={() => void pipeline.startFaceProbe()}
+                  disabled={s.camera !== "running" || s.model !== "ready"}
+                  title="Mide si esta PC puede seguir la cara (para el futuro modo cara) y muestra tus expresiones en vivo"
+                >
+                  Probar modo cara
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
                   onClick={() => void pipeline.toggleKeyboard()}
                   title="Teclado en pantalla con teclas grandes: apuntá y hacé la pinza (también en la bandeja)"
                 >
@@ -672,12 +568,7 @@ export function App() {
               <dd>Mové la mano con el índice extendido.</dd>
               <dt>Clic</dt>
               <dd>
-                {eff.clickMode === "pinch"
-                  ? "Juntá pulgar e índice y separalos enseguida."
-                  : eff.clickMode === "snap"
-                    ? "Chasquido de dedos (pulgar contra medio)."
-                    : "Chasquido de dedos, o pinza pulgar-índice breve."}{" "}
-                Dos seguidos = doble clic.
+                Juntá pulgar e índice y separalos enseguida. Dos seguidos = doble clic.
               </dd>
               <dt>Arrastrar</dt>
               <dd>
@@ -686,7 +577,7 @@ export function App() {
               {eff.middleClick && (
                 <>
                   <dt>Clic central</dt>
-                  <dd>Tocá pulgar y medio y separalos sin chasquear (abre enlaces en pestaña nueva).</dd>
+                  <dd>Tocá pulgar y medio y separalos (abre enlaces en pestaña nueva).</dd>
                 </>
               )}
               {eff.rightClick && (
@@ -718,7 +609,12 @@ export function App() {
 
         <aside className="col-side">
           <section className="card">
-            <h2>Primeros pasos</h2>
+            <div className="card-head">
+              <h2>Primeros pasos</h2>
+              <button className="btn btn-sm" onClick={() => void pipeline.openTutorial()}>
+                Ver tutorial
+              </button>
+            </div>
             <ol className="steps">
               {steps.map((x) => (
                 <li key={x.label} className={x.done ? "done" : ""}>
@@ -920,21 +816,8 @@ export function App() {
             {st.simpleMode && (
               <p className="muted small">
                 Modo simple: el clic es con la pinza y los demás gestos están apagados. Apagá el modo simple (en
-                «Gestos») para elegir el chasquido, los clics central y derecho y el resto.
+                «Gestos») para prender los clics central y derecho y el resto.
               </p>
-            )}
-            {!st.simpleMode && (
-            <label className="field">
-              <span>Clic izquierdo con</span>
-              <select
-                value={st.clickMode}
-                onChange={(e) => pipeline.setSetting("clickMode", e.target.value as Settings["clickMode"])}
-              >
-                <option value="both">Chasquido o pinza</option>
-                <option value="snap">Solo chasquido (la pinza solo arrastra)</option>
-                <option value="pinch">Solo pinza</option>
-              </select>
-            </label>
             )}
             <Toggle k="dwellClick" s={s}>
               Clic por permanencia: dejar el cursor quieto hace clic (aparece un anillo alrededor del cursor)
@@ -1184,6 +1067,7 @@ export function App() {
           </section>
         </aside>
       </main>
+      )}
 
       <footer className="footer">
         <span>Todo el procesamiento es local. La cámara solo se usa para video, sin audio ni conexión.</span>

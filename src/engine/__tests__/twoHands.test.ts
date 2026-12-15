@@ -12,11 +12,10 @@ class Run {
   t = 1000;
   readonly g = new TwoHandGestures();
   readonly log: Action[] = [];
-  snapAt = -Infinity;
   step(hands: SynthOptions[], n = 1) {
     for (let i = 0; i < n; i++) {
       this.t += FRAME_MS;
-      this.log.push(...this.g.update(hands.map(feat), this.t, this.snapAt).actions);
+      this.log.push(...this.g.update(hands.map(feat), this.t).actions);
     }
   }
 }
@@ -99,15 +98,6 @@ describe("aplauso por sonido", () => {
     r.step([{ x: 0.5, y: 0.5 }], 30);
     r.g.audioTransient(r.t);
     r.step([{ x: 0.5, y: 0.5 }], 12);
-    expect(count(r.log, "mediaToggle")).toBe(0);
-  });
-
-  it("el sonido de un chasquido no cuenta como aplauso", () => {
-    const r = new Run();
-    r.step(twoUp, 10);
-    r.snapAt = r.t;
-    r.g.audioTransient(r.t + 20);
-    r.step(twoUp, 12);
     expect(count(r.log, "mediaToggle")).toBe(0);
   });
 

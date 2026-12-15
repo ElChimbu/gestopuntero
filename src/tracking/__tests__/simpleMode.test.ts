@@ -24,7 +24,6 @@ describe("modo simple", () => {
 
   it("deja solo apuntar, la pinza y el puño", () => {
     const e = effectiveSettings(all);
-    expect(e.clickMode).toBe("pinch");
     for (const k of ["middleClick", "rightClick", "clap", "frame", "zoom", "swipe", "windowSwitch", "volumeKnob"] as const) {
       expect(e[k]).toBe(false);
     }
@@ -37,10 +36,9 @@ describe("modo simple", () => {
     expect(effectiveSettings({ ...all, simpleMode: false })).toEqual({ ...all, simpleMode: false });
   });
 
-  it("la configuración del motor sale simple aunque un perfil de app pida el chasquido", () => {
-    const withProfile = applyAppProfile(all, { exe: "x", clickMode: "snap" });
+  it("la configuración del motor sale simple aunque haya un perfil de app", () => {
+    const withProfile = applyAppProfile(all, { exe: "x", scrollSpeed: 20 });
     const eng = workerConfig(withProfile, layout).config.engine!;
-    expect(eng.clickMode).toBe("pinch");
     expect(eng.rightClick).toBe(false);
     expect(eng.swipe).toBe(false);
     expect(workerConfig(withProfile, layout).config.twoHand!.clap).toBe(false);

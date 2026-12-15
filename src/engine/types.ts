@@ -106,16 +106,6 @@ export const SINGLE_SCREEN: ScreenLayout = {
 
 export type MonitorMode = "all" | "primary";
 
-/**
- * Cómo se hace el clic izquierdo:
- *  - "pinch": pinza pulgar-índice (pulsa al cerrar, suelta al abrir).
- *  - "snap": chasquido de dedos; la pinza solo sirve para arrastrar (pulsa recién al moverse).
- *  - "both": las dos cosas.
- * (Hubo un modo «gatillo de pistola»; una config guardada con él vuelve al valor por defecto.)
- */
-export type ClickMode = "pinch" | "snap" | "both";
-
-export const CLICK_MODES: readonly ClickMode[] = ["pinch", "snap", "both"];
 
 export interface EngineConfig {
   /** 0 = respuesta inmediata, 1 = máximo suavizado */
@@ -152,13 +142,12 @@ export interface EngineConfig {
   postScrollPinchBlockMs: number;
   /** peso de la punta del índice frente a su nudillo para apuntar (0 = nudillo, 1 = punta) */
   tipWeight: number;
-  clickMode: ClickMode;
   /**
    * pulgar «bajado» contra el costado del índice (distancia / palma): con esto las reglas leen el
    * «gatillo abajo» (Grabar muestras y los gestos propios; ya no es un modo de clic).
    */
   triggerCloseRatio: number;
-  /** tocar pulgar + medio y separarlos (sin chasquear) = clic con la rueda */
+  /** tocar pulgar + medio y separarlos = clic con la rueda */
   middleClick: boolean;
   /** pulgar + anular = clic derecho */
   rightClick: boolean;
@@ -226,7 +215,6 @@ export const DEFAULT_CONFIG: EngineConfig = {
   scrollInertia: true,
   postScrollPinchBlockMs: 350,
   tipWeight: 0.2,
-  clickMode: "both",
   triggerCloseRatio: 0.4,
   middleClick: true,
   rightClick: true,

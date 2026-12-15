@@ -14,6 +14,7 @@ import { CustomPoseTracker, matchGesture, poseDescriptor, type CustomGesture } f
 import { ruleLabel } from "./recorder";
 import { WindowSwitcher } from "../engine/switcher";
 import { AdminFace } from "./adminFace";
+import { FaceRunner } from "./faceRunner";
 import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
@@ -68,6 +69,10 @@ const admin = new AdminFace();
 let faceModelUrl: string | null = null;
 /** grabador de muestras activo */
 let recording = false;
+/** prueba del modo cara: mientras dura se corre solo el modelo de caras */
+const faceRunner = new FaceRunner();
+let faceProbeOn = false;
+let lastProbeWait = 0;
 /** carga el modelo de caras recién cuando se va a usar */
 function syncAdminFace() {
   if (!fileset || !currentDelegate) return;
@@ -218,8 +223,43 @@ function describeHand(f: HandFeatures, control: boolean): HandDebug {
   return { x: f.palmCenter.x, y: f.palmCenter.y, labels };
 }
 
+/**
+ * Un cuadro de la prueba del modo cara: solo el modelo de caras, como en el modo cara (el de manos
+ * no corre, así se mide lo que costaría de verdad). Ni el reposo ni la ventana oculta la frenan.
+ */
+function probeFrame(frame: VideoFrame | ImageBitmap) {
+  if (!faceRunner.ready) {
+    const now = performance.now();
+    if (faceRunner.loadError) {
+      faceProbeOn = false;
+      post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: faceRunner.loadError });
+    } else if (now - lastProbeWait > 500) {
+      lastProbeWait = now;
+      post({ type: "faceProbe", phase: "loading", ms: null, reading: null, error: null });
+    }
+    return;
+  }
+  let t = performance.now();
+  if (t <= lastTs) t = lastTs + 0.01;
+  lastTs = t;
+  try {
+    const r = faceRunner.detect(frame, t);
+    if (!r) return;
+    framesDone++;
+    post({ type: "faceProbe", phase: "running", ms: r.ms, reading: r.reading, error: null });
+  } catch (e) {
+    faceProbeOn = false;
+    faceRunner.close();
+    post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: `El modelo de caras falló: ${String(e)}` });
+  }
+}
+
 function handleFrame(frame: VideoFrame | ImageBitmap) {
   if (!lmOne) return;
+  if (faceProbeOn) {
+    probeFrame(frame);
+    return;
+  }
   // En pausa y con la ventana oculta no hace falta detectar (ahorro de CPU), salvo que se haya
   // pausado con la «T»: entonces se sigue mirando para reactivar con otra «T».
   idleNow = !enabled && !visible && !watchWhilePaused;
@@ -328,7 +368,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
     // la mano del selector no participa (su puño de cancelar más el de la otra mano no es un zoom)
     // durante la «T» tampoco (dos manos juntas podrían parecer un aplauso)
     const twoFeats = holdingT ? [] : switcher.active ? (control ? [control] : []) : feats;
-    const two = twoHands.update(twoFeats, t, engine.lastSnapAt, engine.scrollActive);
+    const two = twoHands.update(twoFeats, t, engine.scrollActive);
     if (two.busy) engine.suspend(t + 150);
     // Un gesto de dos manos con el botón presionado podría soltar algo donde no se quería.
     if (!engine.isButtonDown) {
@@ -610,6 +650,20 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       recording = msg.on;
       // el aplauso de las muestras necesita ver las dos manos
       syncTwoWanted();
+      break;
+    case "faceProbe":
+      faceProbeOn = msg.on;
+      if (msg.on) {
+        // el control está en pausa; igual se suelta todo y se borra la mano de la vista previa
+        post(emptyResult([...engine.forceRelease(), ...switcher.cancel()]));
+        twoHands.reset();
+        timeOut.reset();
+        lastProbeWait = 0;
+        faceRunner.ensure(fileset, faceModelUrl, currentDelegate, ensureModuleFactory);
+      } else {
+        faceRunner.close();
+        doze.wake(performance.now());
+      }
       break;
     case "faceEnroll":
       if (msg.on) {

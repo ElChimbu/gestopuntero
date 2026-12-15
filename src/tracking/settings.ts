@@ -2,7 +2,7 @@ import type { PointerMode } from "../engine/types";
 import type { CustomGesture, NegativeSample } from "../engine/customPose";
 import { sanitizeCustomGestures, sanitizeNegatives } from "./customGestures";
 import { sanitizeProfiles, type AppProfile } from "./appProfiles";
-import { CLICK_MODES, type CalibrationRect, type ClickMode, type MonitorMode, type SwipeTarget } from "../engine/types";
+import { type CalibrationRect, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
 import { validTemplate, type FaceTemplate } from "../engine/faceId";
 
@@ -20,7 +20,6 @@ export interface Settings {
   scrollInvert: boolean;
   scrollHorizontal: boolean;
   scrollInertia: boolean;
-  clickMode: ClickMode;
   middleClick: boolean;
   rightClick: boolean;
   clap: boolean;
@@ -73,6 +72,11 @@ export interface Settings {
    * nueva; una config vieja sin el campo queda apagada, para no cambiarle los gestos a nadie.
    */
   simpleMode: boolean;
+  /**
+   * ya se vio (o se salteó) el tutorial de uso inicial. Una config vieja sin el campo lo ve una vez:
+   * el tutorial llegó en la 0.5.2 y también le sirve a quien ya usaba la app.
+   */
+  tutorialSeen: boolean;
   /** halo grande alrededor del cursor con el estado del control y el clic que se acerca */
   cursorHalo: boolean;
   /** escala del halo (0,5–2) */
@@ -96,7 +100,6 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollInvert: false,
   scrollHorizontal: true,
   scrollInertia: true,
-  clickMode: "both",
   middleClick: true,
   rightClick: true,
   clap: true,
@@ -127,6 +130,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoEnable: false,
   appProfiles: [],
   simpleMode: true,
+  tutorialSeen: false,
   cursorHalo: true,
   cursorHaloSize: 1,
   magnifier: false,
@@ -161,17 +165,18 @@ export function loadSettings(): Settings {
       customGestures: sanitizeCustomGestures(stored.customGestures),
       customNegatives: sanitizeNegatives(stored.customNegatives),
     };
-    // un modo de clic desconocido (config de otra versión) vuelve al de siempre
-    if (!CLICK_MODES.includes(s.clickMode)) s.clickMode = DEFAULT_SETTINGS.clickMode;
     if (s.pointerMode !== "absolute" && s.pointerMode !== "relative") s.pointerMode = DEFAULT_SETTINGS.pointerMode;
     // quien ya usaba la app sigue con sus gestos: el modo simple es para instalaciones nuevas
     if (typeof stored.simpleMode !== "boolean") s.simpleMode = false;
+    if (typeof s.tutorialSeen !== "boolean") s.tutorialSeen = false;
     if (!Number.isFinite(s.cursorHaloSize)) s.cursorHaloSize = DEFAULT_SETTINGS.cursorHaloSize;
     s.cursorHaloSize = Math.min(Math.max(s.cursorHaloSize, 0.5), 2);
     if (!Number.isFinite(s.magnifierLevel)) s.magnifierLevel = DEFAULT_SETTINGS.magnifierLevel;
     s.magnifierLevel = Math.min(Math.max(s.magnifierLevel, 1.5), 4);
     // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
     delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
+    // el clic izquierdo es siempre con la pinza (el chasquido y la pistola se sacaron en la 0.5.2)
+    delete (s as Partial<Settings> & { clickMode?: string }).clickMode;
     return s;
   } catch {
     return { ...DEFAULT_SETTINGS };

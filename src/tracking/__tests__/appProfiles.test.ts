@@ -16,7 +16,7 @@ describe("perfiles por aplicación", () => {
     const st = applyAppProfile(DEFAULT_SETTINGS, { exe: "excel", scrollInertia: false });
     expect(st.scrollInertia).toBe(false);
     expect(st.scrollSpeed).toBe(DEFAULT_SETTINGS.scrollSpeed);
-    expect(st.clickMode).toBe(DEFAULT_SETTINGS.clickMode);
+    expect(st.smoothing).toBe(DEFAULT_SETTINGS.smoothing);
     expect(applyAppProfile(DEFAULT_SETTINGS, null)).toBe(DEFAULT_SETTINGS);
   });
 
@@ -45,7 +45,7 @@ describe("perfiles por aplicación", () => {
       { exe: "excel", scrollSpeed: 999, smoothing: "alto", scrollInertia: false },
     ]);
     expect(list).toEqual([
-      { exe: "chrome", scrollSpeed: 12, clickMode: "snap" },
+      { exe: "chrome", scrollSpeed: 12 }, // el modo de clic de antes se descarta
       { exe: "excel", scrollInertia: false },
     ]);
     expect(sanitizeProfiles("nada")).toEqual([]);

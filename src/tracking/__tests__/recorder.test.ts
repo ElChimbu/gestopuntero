@@ -289,7 +289,7 @@ describe("movimientos: «T» de pausa y cambiar de ventana", () => {
   });
 });
 
-describe("movimientos: chasquido, marco y zoom", () => {
+describe("movimientos: marco y zoom", () => {
   const sample = (label: PoseLabel, t: number, o: SynthOptions, i?: number) => {
     const r = raw(o);
     return { label, t, hand: r.handedness, aspect: r.aspect, lm: Array.from(r.lm), world: r.world ? Array.from(r.world) : null, ...(i ? { i } : {}) };
@@ -301,30 +301,6 @@ describe("movimientos: chasquido, marco y zoom", () => {
     labels: [label],
     settings: SETTINGS,
     samples,
-  });
-
-  it("cuenta los chasquidos con el motor (preparar con pulgar y medio y golpear la palma)", () => {
-    const C = { x: 0.5, y: 0.5 };
-    const PRE = { ...C, middlePinch: 0.12, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } };
-    const POST = { ...C, pinch: 0.6, curls: { middle: 1, ring: 1, pinky: 1 } };
-    const out: SampleSet["samples"] = [];
-    let t = 0;
-    const push = (o: SynthOptions, n: number) => {
-      for (let k = 0; k < n; k++) out.push(sample("snap", (t += 33), o));
-    };
-    push(C, 20);
-    for (let rep = 0; rep < 3; rep++) {
-      push(PRE, 6);
-      push(POST, 6);
-      push(C, 30);
-    }
-    const r = evaluateMotion(set("snap", out), "snap")!;
-    expect(r.detail).toMatch(/^3 chasquidos reconocidos/);
-    expect(r.hit).toBe(1);
-    // apuntar sin chasquear: nada
-    const still: SampleSet["samples"] = [];
-    for (let k = 0; k < 60; k++) still.push(sample("snap", k * 33, C));
-    expect(evaluateMotion(set("snap", still), "snap")!.hit).toBe(0);
   });
 
   it("cuenta los marcos sostenidos con las dos «L»", () => {

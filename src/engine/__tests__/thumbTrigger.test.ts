@@ -12,7 +12,7 @@ class Harness {
   readonly log: Action[] = [];
 
   constructor(cfg: Partial<EngineConfig> = {}) {
-    this.engine = new GestureEngine({ clickMode: "both", ...cfg }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
+    this.engine = new GestureEngine({ ...cfg }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
     this.log.push(...this.engine.setEnabled(true));
   }
 
@@ -51,7 +51,7 @@ const count = (a: Action[], type: Action["type"]) => a.filter((x) => x.type === 
 
 describe("sin modo pistola: bajar el pulgar contra el índice no hace clic", () => {
   it("a 14 fps la pinza también vuelve al punto de antes del gesto", () => {
-    const h = new Harness({ clickMode: "pinch" });
+    const h = new Harness({});
     h.hand({ ...CENTER, pinch: 1.2 }, 15);
     const aim = h.cursor();
     let down: Action | undefined;
@@ -65,13 +65,11 @@ describe("sin modo pistola: bajar el pulgar contra el índice no hace clic", () 
     expect(Math.abs(d.y - aim.y)).toBeLessThan(0.004);
   });
 
-  it("en ningún modo de clic el gatillo hace nada", () => {
-    for (const clickMode of ["pinch", "snap", "both"] as const) {
-      const h = new Harness({ clickMode });
-      h.gun(COCKED, CENTER, 8);
-      h.triggerTo(COCKED, FIRED, 3);
-      h.gun(FIRED, CENTER, 10);
-      expect(count(h.log, "leftDown")).toBe(0);
-    }
+  it("bajar el pulgar contra el índice no hace nada", () => {
+    const h = new Harness();
+    h.gun(COCKED, CENTER, 8);
+    h.triggerTo(COCKED, FIRED, 3);
+    h.gun(FIRED, CENTER, 10);
+    expect(count(h.log, "leftDown")).toBe(0);
   });
 });

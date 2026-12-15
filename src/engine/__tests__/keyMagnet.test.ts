@@ -45,7 +45,7 @@ describe("imán de teclas", () => {
   it("imán universal: con la mano lenta engancha al centro del botón; pasando rápido, no", () => {
     type Move = Extract<Action, { type: "move" }>;
     const sweep = (step: number, uiMagnet: KeyMagnet | null): Move[] => {
-      const engine = new GestureEngine({ uiMagnet, clickMode: "pinch" }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
+      const engine = new GestureEngine({ uiMagnet }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
       const log: Action[] = [...engine.setEnabled(true)];
       let t = 1000;
       for (let i = 0; i < 8; i++) log.push(...engine.update(synthHand({ x: 0.45, y: 0.5, pinch: 1.2 }), (t += 70)).actions);
@@ -75,7 +75,7 @@ describe("imán de teclas", () => {
 
   it("en el motor: con el teclado abierto los movimientos van a centros de tecla y el clic también", () => {
     const engine = new GestureEngine(
-      { keyMagnet: KB, clickMode: "pinch" },
+      { keyMagnet: KB },
       rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }),
     );
     const log: Action[] = [...engine.setEnabled(true)];

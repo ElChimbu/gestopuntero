@@ -145,11 +145,22 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
     expect(s.timeOut).toBe(true);
   });
 
-  it("un modo de clic desconocido vuelve al de siempre", () => {
-    stored({ ...DEFAULT_SETTINGS, clickMode: "telepatia" });
-    expect(loadSettings().clickMode).toBe(DEFAULT_SETTINGS.clickMode);
-    // el gatillo de pistola dejó de ser un modo de clic: vuelve al de siempre
-    stored({ ...DEFAULT_SETTINGS, clickMode: "pistol" });
-    expect(loadSettings().clickMode).toBe(DEFAULT_SETTINGS.clickMode);
+  it("una config con modo de clic (chasquido, pistola: hasta la 0.5.1) carga sin el campo viejo", () => {
+    for (const clickMode of ["snap", "both", "pistol", "pinch"]) {
+      stored({ ...DEFAULT_SETTINGS, clickMode, scrollSpeed: 12 });
+      const s = loadSettings() as ReturnType<typeof loadSettings> & { clickMode?: string };
+      expect(s.clickMode).toBeUndefined();
+      expect(s.scrollSpeed).toBe(12);
+    }
+  });
+
+  it("el tutorial se ve una vez: también con una config de antes, y no vuelve después de verlo", () => {
+    const { tutorialSeen: _, ...old } = DEFAULT_SETTINGS;
+    stored({ ...old, scrollSpeed: 12 });
+    expect(loadSettings().tutorialSeen).toBe(false);
+    stored({ ...DEFAULT_SETTINGS, tutorialSeen: "sí" });
+    expect(loadSettings().tutorialSeen).toBe(false);
+    stored({ ...DEFAULT_SETTINGS, tutorialSeen: true });
+    expect(loadSettings().tutorialSeen).toBe(true);
   });
 });

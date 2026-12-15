@@ -2,7 +2,7 @@ import type { Vec2 } from "./types";
 
 /**
  * Clic por permanencia: si el cursor queda quieto (dentro de `radius`) durante `ms`, hace clic
- * ahí. Para quien no puede hacer la pinza ni el chasquido.
+ * ahí. Para quien no puede hacer la pinza.
  *
  * Para no hacer clics sin querer, después de cada clic (y al aparecer la mano) el cursor tiene
  * que moverse un poco antes de que vuelva a contar.

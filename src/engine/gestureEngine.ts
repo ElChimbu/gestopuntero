@@ -52,36 +52,16 @@ export const UI_RELEASE_SPEED = 0.9;
 const SETTLE_EXTRA_MS = 300;
 /** clic derecho: frames de confirmación (más que la pinza principal: es menos frecuente) */
 const RIGHT_CONFIRM_FRAMES = 3;
-/** chasquido: cuánto debe flexionarse el medio de golpe al soltar el pulgar */
-const SNAP_CURL_JUMP = 0.22;
-/**
- * Chasquido «suelto» (sin un toque completo): el pulgar cerca de la punta del medio, con el medio
- * a lo sumo a medio doblar y el índice estirado, y dentro de SNAP_PRIME_MS el medio golpea la
- * palma (sube al menos SNAP_LOOSE_JUMP y queda por encima de SNAP_LOOSE_CURL).
- */
-const SNAP_PRIME_MS = 200;
-const SNAP_PRIME_CURL = 0.5;
-const SNAP_LOOSE_JUMP = 0.45;
-const SNAP_LOOSE_CURL = 0.85;
-/**
- * El golpe es de un cuadro a otro (al formar la pistola o apuntar el medio se cierra de a poco) y
- * el pulgar cae junto al índice (al formar una «L» queda lejos).
- */
-const SNAP_LOOSE_STEP = 0.45;
-const SNAP_THUMB_LANDED = 0.8;
-/** en el chasquido el índice sigue estirado (si se cierra, es un puño que se está formando) */
-const SNAP_INDEX_CURL = 0.6;
-/** tiempo para decidir si el pulgar-medio fue chasquido o un toque (clic central) */
+/** después de soltar pulgar y medio, se espera esto antes del clic central (¿se forma un puño?) */
 const TAP_DECIDE_MS = 130;
 /** el cursor se congela como mucho esto mientras el pulgar toca el medio o el anular */
 const TAP_FREEZE_MS = 400;
 /** un toque pulgar-medio más largo que esto no es un clic central (pulgar apoyado) */
 const MIDDLE_CLICK_MAX_MS = 700;
-/** preparación del chasquido más larga que esto se ignora */
-const SNAP_MAX_HOLD_MS = 3000;
-/** pausa mínima entre chasquidos (permite el doble clic: Windows da 500 ms) */
+/** pulgar y medio juntos más que esto: se ignora (pulgar apoyado) */
+const TAP_MAX_HOLD_MS = 3000;
+/** pausa mínima entre toques con el medio o el anular */
 const TAP_REARM_MS = 60;
-/** gatillo: el índice tiene que seguir apuntando (más flexión que esto ya es un puño a medias) */
 /** scroll con el puño */
 const SCROLL_AXIS_LOCK_PALMS = 0.12;
 const SCROLL_DEADBAND_PALMS = 0.006;
@@ -135,15 +115,10 @@ export class GestureEngine {
   /** igual que `press` pero sin la demora de la mediana (lo que guarda el historial) */
   private pressOnset = 1;
 
-  // toques con pulgar + medio/anular y chasquido
-  private tap: { finger: "middle" | "ring"; start: number; frames: number; curlSum: number; pos: Vec2 } | null = null;
-  private tapRelease: { t: number; curlBefore: number; pos: Vec2; allowMiddle: boolean } | null = null;
-  /** último cuadro listo para un chasquido suelto (pulgar cerca de la punta del medio) */
-  private snapPrime: { t: number; curl: number; pos: Vec2 } | null = null;
-  /** curvatura del medio en el cuadro anterior y en este (para ver un golpe de un cuadro a otro) */
-  private middleCurlPrev = 0;
-  private middleCurlNow = 0;
-  /** los toques con medio/anular se habilitan aparte de la pinza: el doble chasquido no espera */
+  // toques con pulgar + medio/anular
+  private tap: { finger: "middle" | "ring"; start: number; frames: number; pos: Vec2 } | null = null;
+  private tapRelease: { t: number; pos: Vec2; allowMiddle: boolean } | null = null;
+  /** los toques con medio/anular se habilitan aparte de la pinza */
   private tapArmed = false;
   private tapArmCount = 0;
   /** dedo del último toque (para rearmar: después de uno con el medio alcanza con separar el medio) */
@@ -153,10 +128,6 @@ export class GestureEngine {
   private tapBlockedUntil = 0;
   /** gesto de dos manos en curso: el cursor no se mueve hasta este momento */
   private suspendUntil = 0;
-  private pendingSnap: { t: number; pos: Vec2; frames: number } | null = null;
-  private snapAt = -Infinity;
-  /** modo chasquido: posición donde se cerró la pinza, a la espera de que se mueva para arrastrar */
-  private deferredPress: Vec2 | null = null;
 
   private cursor: Vec2 | null = null;
   private offset: Vec2 = { x: 0, y: 0 };
@@ -218,10 +189,6 @@ export class GestureEngine {
     return this.state === "scrolling" && this.scrollAxis !== null;
   }
 
-  /** Momento del último chasquido reconocido (para no confundirlo con un aplauso). */
-  get lastSnapAt(): number {
-    return this.snapAt;
-  }
 
   setConfig(partial: Partial<EngineConfig>): void {
     // Solo si cambian de verdad: el worker reenvía la configuración entera (por ejemplo al cambiar
@@ -327,8 +294,6 @@ export class GestureEngine {
     const middleRatio = this.median(this.middleHist, features.middlePinchRatio);
     const ringRatio = this.median(this.ringHist, features.ringPinchRatio);
     this.press = ratio;
-    this.middleCurlPrev = this.middleCurlNow;
-    this.middleCurlNow = features.curl.middle;
     // Para el retroceso del clic cuenta el primer cuadro en que los dedos empiezan a cerrarse: la
     // mediana llega un cuadro tarde (~70 ms a 14 fps) y en ese cuadro la mano ya se corrió.
     this.pressOnset = Math.min(this.press, features.pinchRatio);
@@ -358,8 +323,8 @@ export class GestureEngine {
     const ringApart = ringRatio > this.cfg.pinchOpenRatio;
     if (ringApart) this.ringHeld = false;
     if (!this.tapArmed) {
-      // Después de un toque con el medio alcanza con que el medio se separe: al preparar el
-      // chasquido mucha gente deja el pulgar entre el medio y el anular, y el anular no se aleja.
+      // Después de un toque con el medio alcanza con que el medio se separe: al tocar el medio
+      // mucha gente deja el pulgar entre el medio y el anular, y el anular no se aleja.
       const apart =
         middleRatio > this.cfg.pinchOpenRatio && (ringApart || this.lastTapFinger === "middle") && !features.fist;
       this.tapArmCount = apart ? this.tapArmCount + 1 : 0;
@@ -392,7 +357,6 @@ export class GestureEngine {
       this.closeCount = 0;
       this.tap = null;
       this.tapRelease = null;
-      this.pendingSnap = null;
       if (features.fist) {
         // Puño de la mano que controla dentro de un zoom: al terminar, abrirlo no es una pinza
         // ni un scroll. Hace falta mano neutra (como al salir del scroll).
@@ -407,9 +371,9 @@ export class GestureEngine {
     }
 
     // Deslizar con dos dedos: mientras la pose está puesta el cursor no se mueve ni hace clic.
-    // No mientras se resuelve un toque del pulgar: al separar pulgar y medio (clic central,
-    // chasquido) el medio queda extendido como en la pose de dos dedos.
-    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    // No mientras se resuelve un toque del pulgar: al separar pulgar y medio (clic central)
+    // el medio queda extendido como en la pose de dos dedos.
+    const tapBusy = this.tap !== null || this.tapRelease !== null;
 
     // Perilla de volumen: la garra quieta desbloquea; agarrada, el cursor queda quieto y girar la
     // mano cambia el volumen. Se desbloquea solo desde apuntar, sin toques ni botón en curso.
@@ -427,7 +391,6 @@ export class GestureEngine {
         this.closeCount = 0;
         this.tap = null;
         this.tapRelease = null;
-        this.pendingSnap = null;
         this.holdCursor(fp, tMs);
         this.prevFiltered = fp;
         return this.output(actions, features, pointer, ratio);
@@ -452,7 +415,6 @@ export class GestureEngine {
         this.closeCount = 0;
         this.tap = null;
         this.tapRelease = null;
-        this.pendingSnap = null;
         this.holdCursor(fp, tMs);
         this.prevFiltered = fp;
         return this.output(actions, features, pointer, ratio);
@@ -502,7 +464,6 @@ export class GestureEngine {
       this.inertia = null;
       this.tap = null;
       this.tapRelease = null;
-      this.pendingSnap = null;
       this.state = "scrolling";
       this.scrollRest = this.palmFilter.filter(f.palmCenter.x, f.palmCenter.y, t);
       this.scrollLast = this.scrollRest;
@@ -529,35 +490,10 @@ export class GestureEngine {
 
     this.emitInertia(actions, dt);
 
-    const snapOn = cfg.clickMode === "snap" || cfg.clickMode === "both";
     const fistish = f.fist || this.fistCount > 0;
 
-    // ── chasquido confirmado: un cuadro más para descartar que se esté formando un puño ──
-    if (this.pendingSnap) {
-      this.pendingSnap.frames++;
-      if (fistish) {
-        this.pendingSnap = null;
-      } else if (this.pendingSnap.frames >= 2) {
-        const pos = this.pendingSnap.pos;
-        actions.push({ type: "leftDown", x: pos.x, y: pos.y }, { type: "leftUp" });
-        this.snapAt = this.pendingSnap.t;
-        this.pendingSnap = null;
-        this.afterGestureClick(pos, fp, t, 450);
-        return;
-      }
-      this.holdCursor(fp, t);
-      return;
-    }
-
-    // ── el pulgar acaba de soltar el medio: ¿chasquido o toque? ──
+    // ── el pulgar acaba de soltar el medio: clic central si no se está formando un puño ──
     if (this.tapRelease) {
-      const jump = f.curl.middle - this.tapRelease.curlBefore;
-      if (snapOn && jump > SNAP_CURL_JUMP && !f.fist) {
-        this.pendingSnap = { t: this.tapRelease.t, pos: this.tapRelease.pos, frames: 0 };
-        this.tapRelease = null;
-        this.holdCursor(fp, t);
-        return;
-      }
       if (t - this.tapRelease.t >= TAP_DECIDE_MS) {
         const { pos, allowMiddle } = this.tapRelease;
         this.tapRelease = null;
@@ -569,41 +505,6 @@ export class GestureEngine {
       } else {
         this.holdCursor(fp, t);
         return;
-      }
-    }
-
-    // ── chasquido «suelto»: el pulgar rozó la punta del medio (sin el toque completo, o con un
-    // roce que ya se gastó) y enseguida el medio golpeó la palma ──
-    if (snapOn && !this.tap) {
-      const p = this.snapPrime;
-      if (
-        p &&
-        t - p.t <= SNAP_PRIME_MS &&
-        f.curl.middle > SNAP_LOOSE_CURL &&
-        f.curl.middle - p.curl > SNAP_LOOSE_JUMP &&
-        f.curl.middle - this.middleCurlPrev > SNAP_LOOSE_STEP &&
-        f.triggerRatio < SNAP_THUMB_LANDED &&
-        f.curl.index < SNAP_INDEX_CURL &&
-        !fistish
-      ) {
-        this.snapPrime = null;
-        this.pendingSnap = { t: p.t, pos: p.pos, frames: 0 };
-        this.holdCursor(fp, t);
-        return;
-      }
-      if (
-        f.middlePinchRatio < cfg.pinchOpenRatio &&
-        f.middlePinchRatio < f.pinchRatio &&
-        f.curl.middle < SNAP_PRIME_CURL &&
-        f.curl.index < SNAP_INDEX_CURL &&
-        !f.thumbResting &&
-        !fistish
-      ) {
-        this.snapPrime = {
-          t,
-          curl: f.curl.middle,
-          pos: this.positionAt(t - this.pressLookback()) ?? this.cursor ?? this.constrain(fp),
-        };
       }
     }
 
@@ -624,7 +525,7 @@ export class GestureEngine {
     }
     let restingTap = false;
 
-    // pulgar + medio (preparación del chasquido o toque para clic central)
+    // pulgar + medio (clic central) o anular (clic derecho)
     if (contact === "middle" || contact === "ring") {
       this.closeCount = 0;
       if (!this.tap || this.tap.finger !== contact) {
@@ -632,12 +533,10 @@ export class GestureEngine {
           finger: contact,
           start: t,
           frames: 0,
-          curlSum: 0,
           pos: this.positionAt(t - this.pressLookback()) ?? this.cursor ?? this.constrain(fp),
         };
       }
       this.tap.frames++;
-      this.tap.curlSum += f.curl.middle;
       if (contact === "ring" && cfg.rightClick && !this.rightLatched && this.tap.frames >= RIGHT_CONFIRM_FRAMES) {
         const pos = this.tap.pos;
         actions.push({ type: "rightClick", x: pos.x, y: pos.y });
@@ -659,19 +558,8 @@ export class GestureEngine {
       this.tapArmCount = 0;
       this.lastTapFinger = tap.finger;
       const held = t - tap.start;
-      if (tap.finger === "middle" && tap.frames >= 2 && held < SNAP_MAX_HOLD_MS) {
-        this.tapRelease = {
-          t,
-          curlBefore: tap.curlSum / tap.frames,
-          pos: tap.pos,
-          allowMiddle: held <= MIDDLE_CLICK_MAX_MS,
-        };
-        // el cuadro en que se suelta ya puede mostrar el medio cerrado (chasquido rápido)
-        const jump = f.curl.middle - this.tapRelease.curlBefore;
-        if (snapOn && jump > SNAP_CURL_JUMP && !f.fist) {
-          this.pendingSnap = { t, pos: tap.pos, frames: 0 };
-          this.tapRelease = null;
-        }
+      if (tap.finger === "middle" && tap.frames >= 2 && held < TAP_MAX_HOLD_MS) {
+        this.tapRelease = { t, pos: tap.pos, allowMiddle: held <= MIDDLE_CLICK_MAX_MS };
         this.holdCursor(fp, t);
         return;
       }
@@ -697,13 +585,8 @@ export class GestureEngine {
       this.pressFiltered = fp;
       this.closeCount = 0;
       this.openCount = 0;
-      if (cfg.clickMode === "snap") {
-        // En modo chasquido la pinza solo arrastra: se pulsa recién cuando la mano se mueve.
-        this.deferredPress = pos;
-      } else {
-        actions.push({ type: "leftDown", x: pos.x, y: pos.y });
-        this.buttonDown = true;
-      }
+      actions.push({ type: "leftDown", x: pos.x, y: pos.y });
+      this.buttonDown = true;
       return;
     }
 
@@ -753,7 +636,7 @@ export class GestureEngine {
 
   /** Clic por permanencia: cuenta solo con el cursor libre (apuntando, sin otro gesto en curso). */
   private stepDwell(actions: Action[], fp: Vec2, t: number): void {
-    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    const tapBusy = this.tap !== null || this.tapRelease !== null;
     const clicked = actions.some((a) => a.type === "leftDown" || a.type === "rightClick" || a.type === "middleClick");
     if (clicked && this.cursor) {
       this.dwell.disarm(this.cursor);
@@ -779,7 +662,7 @@ export class GestureEngine {
    */
   private stepMagnifier(actions: Action[], fp: Vec2, t: number): void {
     this.magStepped = true;
-    const tapBusy = this.tap !== null || this.tapRelease !== null || this.pendingSnap !== null;
+    const tapBusy = this.tap !== null || this.tapRelease !== null;
     const clicked = actions.some((a) => a.type === "leftDown" || a.type === "rightClick" || a.type === "middleClick");
     const free =
       this.cfg.magnifier &&
@@ -794,7 +677,7 @@ export class GestureEngine {
       if (was && this.cursor && this.state === "pointing") this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
       return;
     }
-    // un toque en curso (pulgar y medio, chasquido) no abre la lupa, pero tampoco la cierra
+    // un toque en curso (pulgar y medio o anular) no abre la lupa, pero tampoco la cierra
     if (tapBusy || t < this.settleUntil) return;
     if (this.mag.watch(this.cursor!, fp, t, this.cfg.layout, this.cfg.magnifierLevel)) {
       this.dwell.reset(this.cursor);
@@ -854,8 +737,7 @@ export class GestureEngine {
     this.settleUntil = t + this.cfg.releaseSettleMs;
     this.settleMaxUntil = this.settleUntil + SETTLE_EXTRA_MS;
     this.offset = { x: pos.x - fp.x, y: pos.y - fp.y };
-    // Solo se bloquea la pinza con el índice (después del chasquido el pulgar queda apoyado
-    // junto al índice). Otro chasquido puede llegar enseguida: así funciona el doble clic.
+    // Solo se bloquea la pinza con el índice; otro toque con el medio o el anular puede llegar enseguida.
     this.pinchBlockedUntil = Math.max(this.pinchBlockedUntil, t + blockMs);
     this.tapBlockedUntil = Math.max(this.tapBlockedUntil, t + TAP_REARM_MS);
     if (needNeutral) {
@@ -872,7 +754,6 @@ export class GestureEngine {
 
     if (this.openCount >= cfg.releaseConfirmFrames) {
       if (this.buttonDown) actions.push({ type: "leftUp" });
-      this.deferredPress = null;
       this.buttonDown = false;
       this.state = "pointing";
       this.openCount = 0;
@@ -888,11 +769,6 @@ export class GestureEngine {
       const from = this.pressFiltered ?? fp;
       if (this.screenDist(fp, from) <= cfg.dragStartMargin) return; // clic: cursor inmóvil
       this.state = "dragging";
-      if (this.deferredPress) {
-        actions.push({ type: "leftDown", x: this.deferredPress.x, y: this.deferredPress.y });
-        this.buttonDown = true;
-        this.deferredPress = null;
-      }
       if (this.cursor) this.offset = { x: this.cursor.x - fp.x, y: this.cursor.y - fp.y };
     } else {
       // arrastre: el desfase queda fijo salvo con la precisión al mover lento
@@ -1063,9 +939,6 @@ export class GestureEngine {
     this.pressOnset = 1;
     this.tap = null;
     this.tapRelease = null;
-    this.pendingSnap = null;
-    this.snapPrime = null;
-    this.deferredPress = null;
     this.tapArmed = false;
     this.tapArmCount = 0;
     this.lastTapFinger = null;
@@ -1161,7 +1034,7 @@ export class GestureEngine {
     const ramp = (v: number, far: number, close: number) => Math.min(Math.max((far - v) / Math.max(far - close, 1e-6), 0), 1);
     let a = 0;
     if (this.armed) a = ramp(this.press, cfg.pinchApproachRatio, cfg.pinchCloseRatio);
-    const taps = cfg.middleClick || cfg.clickMode !== "pinch" ? middleRatio : Infinity;
+    const taps = cfg.middleClick ? middleRatio : Infinity;
     const right = cfg.rightClick ? ringRatio : Infinity;
     if (this.tapArmed) a = Math.max(a, ramp(Math.min(taps, right), cfg.pinchApproachRatio, cfg.pinchCloseRatio));
     return a;

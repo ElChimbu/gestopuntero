@@ -390,105 +390,10 @@ describe("scroll con el puño", () => {
 });
 
 describe("dedos medio y anular", () => {
-  // Pulgar contra la punta del medio (preparación del chasquido); el anular y el meñique cerrados.
+  // Pulgar contra la punta del medio; el anular y el meñique cerrados.
   const PRE = { ...CENTER, middlePinch: 0.12, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } };
-  // Después del chasquido: el medio golpeó la palma y el pulgar quedó junto al índice.
+  // El movimiento de un chasquido: el medio golpea la palma y el pulgar queda junto al índice.
   const POST = { ...CENTER, pinch: 0.6, curls: { middle: 1, ring: 1, pinky: 1 } };
-
-  it("un chasquido emite un clic izquierdo completo en la posición previa", () => {
-    const h = new Harness();
-    h.hand({ ...CENTER }, 20);
-    const before = h.cursor();
-    h.hand(PRE, 6);
-    h.hand(POST, 6);
-    const downs = h.log.filter((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>[];
-    expect(downs).toHaveLength(1);
-    expect(count(h.log, "leftUp")).toBe(1);
-    expect(count(h.log, "middleClick")).toBe(0);
-    expect(Math.abs(downs[0].x - before.x)).toBeLessThan(0.003);
-    // el pulgar apoyado junto al índice después del chasquido no es una pinza
-    h.hand({ ...POST, pinch: 0.15 }, 10);
-    expect(count(h.log, "leftDown")).toBe(1);
-    expect(h.engine.lastSnapAt).toBeGreaterThan(0);
-  });
-
-  it("el chasquido también se reconoce si la cámara pierde la mano un instante", () => {
-    const h = new Harness();
-    h.hand({ ...CENTER }, 20);
-    h.hand(PRE, 5);
-    h.frame(null, 2); // desenfoque del movimiento
-    h.hand(POST, 5);
-    expect(count(h.log, "leftDown")).toBe(1);
-  });
-
-  // Con manos reales: chasquido rápido en que el pulgar apenas roza la punta del medio (un cuadro,
-  // sin llegar a tocarla) y el medio golpea la palma enseguida; el pulgar cae junto al índice.
-  const GRAZE = { ...CENTER, middlePinch: 0.45, curls: { middle: 0.3, ring: 0.9, pinky: 0.9 } };
-  const SLAM = { ...POST, trigger: 0.4 };
-
-  it("chasquido suelto: un roce del pulgar y el golpe del medio en el cuadro siguiente", () => {
-    const h = new Harness({ clickMode: "snap" });
-    h.hand({ ...CENTER }, 20);
-    const before = h.cursor();
-    h.hand(GRAZE, 1);
-    h.hand(SLAM, 6);
-    const downs = h.log.filter((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>[];
-    expect(downs).toHaveLength(1);
-    expect(h.engine.lastSnapAt).toBeGreaterThan(0);
-    expect(Math.abs(downs[0].x - before.x)).toBeLessThan(0.003);
-  });
-
-  it("chasquido suelto: el medio que se cierra de a poco (formar la pistola, apuntar) no es chasquido", () => {
-    const h = new Harness({ clickMode: "snap" });
-    h.hand({ ...CENTER }, 20);
-    h.hand(GRAZE, 1);
-    for (const middle of [0.45, 0.6, 0.75, 0.9, 1]) h.hand({ ...SLAM, curls: { middle, ring: 0.9, pinky: 0.9 } }, 1);
-    h.hand(SLAM, 5);
-    expect(count(h.log, "leftDown")).toBe(0);
-    expect(h.engine.lastSnapAt).toBe(-Infinity);
-  });
-
-  it("chasquido suelto: si el pulgar no cae junto al índice (una «L») no es chasquido", () => {
-    const h = new Harness({ clickMode: "snap" });
-    h.hand({ ...CENTER }, 20);
-    h.hand(GRAZE, 1);
-    h.hand({ ...POST, pose: "L", trigger: 1.3 }, 6);
-    expect(h.engine.lastSnapAt).toBe(-Infinity);
-  });
-
-  it("con el anular junto al pulgar, un roce sin chasquido no gasta el siguiente (ni da clic derecho)", () => {
-    // el pulgar entre el medio y el anular, como en tus muestras: toca, se separa apenas del
-    // medio (el anular sigue cerca) y recién después chasquea
-    const NEAR = { ...CENTER, middlePinch: 0.12, ringPinch: 0.3, curls: { middle: 0.3, ring: 0.7, pinky: 0.7 } };
-    const AWAY = { ...NEAR, middlePinch: 0.9 };
-    const h = new Harness({ clickMode: "both", rightClick: true, middleClick: false });
-    h.hand({ ...CENTER }, 20);
-    h.hand(NEAR, 3);
-    h.hand(AWAY, 4);
-    h.hand(NEAR, 4);
-    h.hand(SLAM, 6);
-    expect(count(h.log, "leftDown")).toBe(1);
-    expect(h.engine.lastSnapAt).toBeGreaterThan(0);
-    expect(count(h.log, "rightClick")).toBe(0);
-  });
-
-  it("dos chasquidos seguidos dan doble clic (dentro de los 500 ms de Windows)", () => {
-    const h = new Harness();
-    h.hand({ ...CENTER }, 20);
-    const downs: number[] = [];
-    const seq: [SynthOptions, number][] = [[PRE, 4], [POST, 3], [PRE, 4], [POST, 4]];
-    for (const [pose, n] of seq) {
-      for (let i = 0; i < n; i++) {
-        for (const a of h.hand(pose)) if (a.type === "leftDown") downs.push(h.t);
-      }
-    }
-    expect(downs).toHaveLength(2);
-    expect(downs[1] - downs[0]).toBeLessThan(500);
-    expect(count(h.log, "leftUp")).toBe(2);
-    const pos = h.log.filter((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>[];
-    expect(Math.abs(pos[0].x - pos[1].x)).toBeLessThan(0.002); // mismo lugar: Windows lo toma como doble
-  });
-
   it("con el pulgar apoyado en el medio el cursor se sigue moviendo y al levantarlo no hay clic", () => {
     const h = new Harness();
     h.hand({ ...CENTER }, 20);
@@ -501,20 +406,7 @@ describe("dedos medio y anular", () => {
     expect(count(h.log, "middleClick")).toBe(0);
     expect(count(h.log, "leftDown")).toBe(0);
   });
-
-  it("un chasquido después de tener el pulgar apoyado hace clic donde está el cursor", () => {
-    const h = new Harness();
-    h.hand({ ...CENTER }, 20);
-    for (let i = 0; i < 30; i++) h.hand({ ...PRE, x: 0.5 - i * 0.004 });
-    h.hand({ ...PRE, x: 0.384 }, 10); // quieto un momento
-    const before = h.cursor();
-    h.hand({ ...POST, x: 0.384 }, 5);
-    const down = h.log.find((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>;
-    expect(down).toBeDefined();
-    expect(Math.abs(down.x - before.x)).toBeLessThan(0.01);
-  });
-
-  it("tocar pulgar y medio y separarlos sin chasquear es un clic central", () => {
+  it("tocar pulgar y medio y separarlos es un clic central", () => {
     const h = new Harness();
     h.hand({ ...CENTER }, 20);
     h.hand(PRE, 6);
@@ -523,15 +415,29 @@ describe("dedos medio y anular", () => {
     expect(count(h.log, "leftDown")).toBe(0);
   });
 
-  it("en modo solo pinza el chasquido no hace clic (pero el toque sí da clic central)", () => {
-    const h = new Harness({ clickMode: "pinch" });
+  it("el chasquido ya no hace clic (se sacó: el clic izquierdo es solo con la pinza)", () => {
+    const h = new Harness();
     h.hand({ ...CENTER }, 20);
     h.hand(PRE, 6);
     h.hand(POST, 10);
     expect(count(h.log, "leftDown")).toBe(0);
   });
 
-  it("cerrar el puño desde la preparación del chasquido no hace clic", () => {
+  it("con el anular junto al pulgar, tocar el medio da clic central y no clic derecho", () => {
+    // el pulgar entre el medio y el anular: toca el medio, se separa (el anular sigue cerca) y vuelve
+    const NEAR = { ...CENTER, middlePinch: 0.12, ringPinch: 0.3, curls: { middle: 0.3, ring: 0.7, pinky: 0.7 } };
+    const AWAY = { ...NEAR, middlePinch: 0.9 };
+    const h = new Harness({ rightClick: true, middleClick: true });
+    h.hand({ ...CENTER }, 20);
+    h.hand(NEAR, 3);
+    h.hand(AWAY, 6);
+    h.hand(NEAR, 3);
+    h.hand(AWAY, 6);
+    expect(count(h.log, "middleClick")).toBe(2);
+    expect(count(h.log, "rightClick")).toBe(0);
+  });
+
+  it("cerrar el puño desde pulgar y medio juntos no hace clic", () => {
     const h = new Harness();
     h.hand({ ...CENTER }, 20);
     h.hand(PRE, 6);
@@ -577,30 +483,6 @@ describe("gestos de dos manos en curso", () => {
     // al terminar la suspensión vuelve a seguir la mano
     const after = h.hand({ x: 0.35, y: 0.5 }, 30);
     expect(count(after, "move")).toBeGreaterThan(0);
-  });
-});
-
-describe("modo chasquido: la pinza solo arrastra", () => {
-  it("una pinza breve no hace clic", () => {
-    const h = new Harness({ clickMode: "snap" });
-    h.hand({ ...CENTER, pinch: 1.2 }, 15);
-    h.pinchTo(1.2, 0.15, 4, CENTER);
-    h.pinchTo(0.15, 1.2, 4, CENTER);
-    expect(count(h.log, "leftDown")).toBe(0);
-    expect(count(h.log, "leftUp")).toBe(0);
-  });
-
-  it("pinza + movimiento pulsa en el punto inicial y arrastra; abrir suelta", () => {
-    const h = new Harness({ clickMode: "snap" });
-    h.hand({ ...CENTER, pinch: 1.2 }, 20);
-    const before = h.cursor();
-    h.pinchTo(1.2, 0.15, 4, CENTER);
-    for (let i = 1; i <= 15; i++) h.hand({ x: 0.5 - i * 0.006, y: 0.5, pinch: 0.15 });
-    h.pinchTo(0.15, 1.2, 4, { x: 0.41, y: 0.5 });
-    const down = h.log.find((a) => a.type === "leftDown") as Extract<Action, { type: "leftDown" }>;
-    expect(down).toBeDefined();
-    expect(Math.abs(down.x - before.x)).toBeLessThan(0.003);
-    expect(count(h.log, "leftUp")).toBe(1);
   });
 });
 
@@ -663,8 +545,8 @@ describe("cursor visible: qué tan cerca está el clic", () => {
 });
 
 describe("pulgar apoyado al apuntar", () => {
-  it("apoyar y levantar el pulgar sobre el medio doblado no hace clic central ni chasquido", () => {
-    const h = new Harness({ clickMode: "both", middleClick: true, rightClick: true });
+  it("apoyar y levantar el pulgar sobre el medio doblado no hace clic central ni izquierdo", () => {
+    const h = new Harness({ middleClick: true, rightClick: true });
     h.hand({ ...CENTER, pinch: 1.2 }, 12);
     for (let rep = 0; rep < 4; rep++) {
       // pose de apuntar (medio, anular y meñique doblados) con el pulgar sobre el medio
@@ -675,7 +557,7 @@ describe("pulgar apoyado al apuntar", () => {
   });
 
   it("el mismo toque con el medio casi estirado sí es un clic central", () => {
-    const h = new Harness({ clickMode: "both", middleClick: true });
+    const h = new Harness({ middleClick: true });
     h.hand({ ...CENTER, pinch: 1.2 }, 12);
     h.hand({ ...CENTER, middlePinch: 0.15, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } }, 4);
     h.hand({ ...CENTER, curls: { middle: 0.2, ring: 0.9, pinky: 0.9 } }, 8);

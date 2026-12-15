@@ -1045,3 +1045,101 @@ input.text {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ── tutorial de uso inicial: la cámara a la izquierda y un paso por pantalla a la derecha ── */
+.tutorial {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+  gap: 16px;
+  padding: 16px 20px 20px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .tutorial {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tutorial-card {
+  gap: 14px;
+  min-height: 420px;
+}
+
+.tutorial-body > h2 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 22px;
+  color: var(--text);
+}
+
+.tutorial-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  line-height: 1.5;
+}
+
+.tutorial-body p {
+  margin: 0;
+}
+
+.tutorial-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tutorial-extras {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tutorial-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.tutorial-dots span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.tutorial-dots span.done {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+.tutorial-dots span.current {
+  background: var(--accent);
+}
+
+.tutorial-nav {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+/* ── prueba del modo cara: una barra por expresión ── */
+.probe-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.probe-bar {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) 2fr 40px;
+  gap: 10px;
+  align-items: center;
+}
+
+.probe-bar .practice-bar {
+  margin: 0;
+}

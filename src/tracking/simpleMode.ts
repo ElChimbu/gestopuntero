@@ -13,7 +13,6 @@ export function effectiveSettings(st: Settings): Settings {
   if (!st.simpleMode) return st;
   return {
     ...st,
-    clickMode: "pinch",
     middleClick: false,
     rightClick: false,
     clap: false,

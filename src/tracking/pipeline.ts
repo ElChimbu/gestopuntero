@@ -81,6 +81,9 @@ import type { FaceTemplate } from "../engine/faceId";
 import { Store } from "./store";
 import { pinchThresholds, wantsTwoHands, workerConfig } from "./workerConfig";
 import { effectiveSettings, HaloTracker } from "./simpleMode";
+import { BASIC_PRACTICE, extraPracticeSteps, TutorialFlow, type TutorialView } from "./tutorial";
+import { FaceProbeStats, probeLogLine, type FaceProbeSummary } from "./faceProbe";
+import type { FaceReading } from "../engine/faceExpr";
 
 export type { BackgroundTestResult } from "./background";
 export type { CalibrationPhase } from "./calibration";
@@ -153,6 +156,10 @@ export interface PipelineState {
   calibTarget: ProfileId;
   quality: QualityIssue[];
   practice: PracticeView | null;
+  /** tutorial de uso inicial abierto (pantalla de bienvenida) */
+  tutorial: TutorialView | null;
+  /** prueba del modo cara (fase 0): cuánto tarda el modelo de caras en esta PC */
+  faceProbe: FaceProbeView | null;
   /** grabador de muestras en curso */
   recording: RecorderView | null;
   /** registrando un gesto propio por zonas, o agregándole una perspectiva (Mis gestos) */
@@ -188,6 +195,18 @@ export interface PipelineState {
   appPaused: boolean;
   /** la cámara parece haberse movido: área ajustada (o a ajustar) */
   drift: DriftNotice | null;
+}
+
+export interface FaceProbeView {
+  phase: "loading" | "warmup" | "measuring" | "done" | "error";
+  /** avance de la medición (0..1) */
+  progress: number;
+  /** lo que lee de tu cara ahora (para ver cómo responde cada expresión) */
+  live: FaceReading | null;
+  /** tiempo del modelo en el último cuadro (ms) */
+  lastMs: number | null;
+  result: FaceProbeSummary | null;
+  error: string | null;
 }
 
 export interface DriftNotice {
@@ -267,6 +286,10 @@ class Pipeline {
   private practiceSession: PracticeSession | null = null;
   private readonly miniCamTh = new MiniCamThrottle();
   private practiceKey = "";
+  private tutorial: TutorialFlow | null = null;
+  /** prueba del modo cara en curso: el worker corre solo el modelo de caras */
+  private probe: { stats: FaceProbeStats | null; handMs: number | null; lastPub: number } | null = null;
+  private tutorialKey = "";
   private recovery = new RecoveryPolicy(Date.now());
   private healthTimer: number | undefined;
   private recovering = false;
@@ -319,6 +342,8 @@ class Pipeline {
       ...this.calib.view(),
       quality: [],
       practice: null,
+      tutorial: null,
+      faceProbe: null,
       recording: null,
       recordResult: null,
       customRecording: null,
@@ -371,6 +396,11 @@ class Pipeline {
     void native.setHudEnabled(this.settings.hud);
     this.syncMiniCam();
     this.autoEnablePending = this.settings.autoEnable;
+    // primera vez: el tutorial de uso inicial (y nada de activarse solo mientras dura)
+    if (!this.settings.tutorialSeen) {
+      this.autoEnablePending = false;
+      void this.openTutorial();
+    }
 
     await native.onControlState((e) => this.applyEnabled(e.enabled));
     await native.onMonitorsChanged((m) => {
@@ -450,6 +480,8 @@ class Pipeline {
         void native.releaseAll();
         this.worker?.terminate();
         this.worker = null;
+        // el worker nuevo no sigue con la prueba del modo cara
+        this.closeFaceProbe();
         this.store.set({ model: "loading", delegate: null });
         this.spawnWorker();
         this.pushConfig();
@@ -552,6 +584,11 @@ class Pipeline {
    * calibración o la grabación de muestras no hace nada: ahí el control está en pausa a propósito.
    */
   private onTimeOut() {
+    // en el tutorial la «T» se practica: no pausa ni reactiva el control
+    if (this.tutorial?.timeOutGesture()) {
+      this.publishTutorial();
+      return;
+    }
     if (this.practiceSession || this.calib.active || this.recorder) return;
     const on = !this.store.get().enabled;
     void native.logDiagnostic(`tiempo fuera: ${on ? "reactivar" : "pausar"}`);
@@ -568,6 +605,9 @@ class Pipeline {
     if (on && this.recorder) this.stopRecording();
     if (on && this.customRec) this.cancelCustomRecording();
     if (on && this.customTesting) this.stopCustomTest();
+    // activar el control (botón, atajo o el final del tutorial) cierra el tutorial
+    if (on && this.tutorial) this.closeTutorial();
+    if (on && this.store.get().faceProbe) this.closeFaceProbe();
     this.store.set({ enabled: on });
     this.syncTextFocusWatch();
     this.syncUiMagnet();
@@ -664,7 +704,7 @@ class Pipeline {
   /** Con «Activar el control al iniciar», se activa cuando cámara y modelo están listos. */
   private maybeAutoEnable() {
     const s = this.store.get();
-    if (this.autoEnablePending && s.camera === "running" && s.model === "ready" && !s.enabled) {
+    if (this.autoEnablePending && !this.tutorial && s.camera === "running" && s.model === "ready" && !s.enabled) {
       this.autoEnablePending = false;
       void this.setEnabled(true);
     }
@@ -675,7 +715,7 @@ class Pipeline {
 
   private pushConfig() {
     const eff = applyAppProfile(this.settings, this.currentAppProfile());
-    // En la práctica la permanencia contaría como un chasquido: se apaga mientras dura.
+    // En la práctica la permanencia contaría como un clic: se apaga mientras dura.
     if (this.practiceSession) eff.dwellClick = false;
     // la práctica no toca Windows: tampoco la lupa
     if (this.practiceSession) eff.magnifier = false;
@@ -977,6 +1017,7 @@ class Pipeline {
   }
 
   startCalibration(target: ProfileId = "desk") {
+    this.closeFaceProbe();
     if (this.store.get().enabled) void this.setEnabled(false);
     if (this.practiceSession) this.stopPractice();
     this.calib.start(target);
@@ -1018,6 +1059,10 @@ class Pipeline {
     this.store.set({ profiles, drift: null });
     this.selector.current = res.target;
     this.applyProfile(res.target);
+    if (this.tutorial) {
+      this.tutorial.calibrationSaved();
+      this.publishTutorial();
+    }
     const r = res.rect;
     void native.logDiagnostic(
       `calibración guardada: x ${r.left.toFixed(2)}–${r.right.toFixed(2)}, y ${r.top.toFixed(2)}–${r.bottom.toFixed(2)}`,
@@ -1042,6 +1087,9 @@ class Pipeline {
         break;
       case "faceEnroll":
         this.onFaceEnroll(msg);
+        break;
+      case "faceProbe":
+        this.onFaceProbe(msg);
         break;
       case "stats":
         this.onStats(msg);
@@ -1182,6 +1230,13 @@ class Pipeline {
       }
       this.publishPractice(t);
     }
+
+    // Tutorial de uso inicial
+    if (this.tutorial) {
+      this.tutorial.frame(r.handVisible, t);
+      if (ps?.finished) this.tutorial.practiceFinished();
+      this.publishTutorial();
+    }
   }
 
   /**
@@ -1234,6 +1289,7 @@ class Pipeline {
 
   /** Práctica guiada; con `only` practica solo esos pasos (por ejemplo, la prueba de precisión). */
   async startPractice(only?: StepId[]) {
+    this.closeFaceProbe();
     if (this.store.get().enabled) await this.setEnabled(false);
     if (this.calib.active) this.cancelCalibration();
     const st = effectiveSettings(this.settings);
@@ -1247,7 +1303,6 @@ class Pipeline {
     this.practiceSession = new PracticeSession({
       only,
       desktopPx,
-      clickMode: st.clickMode,
       middleClick: st.middleClick,
       rightClick: st.rightClick,
       clap: st.clap,
@@ -1269,6 +1324,7 @@ class Pipeline {
 
   /** Graba los puntos de la mano en cada pose (solo coordenadas). El control queda en pausa. */
   async startRecording() {
+    this.closeFaceProbe();
     if (this.store.get().enabled) await this.setEnabled(false);
     if (this.calib.active) this.cancelCalibration();
     if (this.practiceSession) this.stopPractice();
@@ -1567,6 +1623,10 @@ class Pipeline {
   skipPracticeStep() {
     this.practiceSession?.skip();
     this.publishPractice(performance.now());
+    if (this.tutorial && this.practiceSession?.finished) {
+      this.tutorial.practiceFinished();
+      this.publishTutorial();
+    }
   }
 
   stopPractice() {
@@ -1596,6 +1656,148 @@ class Pipeline {
         finished: p.finished,
       },
     });
+  }
+
+  // ─────────────────────────── prueba del modo cara ───────────────────────────
+
+  /**
+   * Fase 0 del modo cara: durante unos 10 s el worker corre solo el modelo de caras (con
+   * expresiones y orientación de la cabeza) y se mide cuánto tarda. El control queda en pausa y
+   * no se envía nada a Windows. El resultado queda en el registro de diagnóstico (solo números).
+   */
+  async startFaceProbe() {
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+    if (this.customRec) this.cancelCustomRecording();
+    if (this.customTesting) this.stopCustomTest();
+    const handMs = this.store.get().procMs;
+    this.probe = { stats: null, handMs: handMs > 0 ? handMs : null, lastPub: 0 };
+    this.send({ type: "faceProbe", on: true });
+    this.store.set({
+      faceProbe: { phase: "loading", progress: 0, live: null, lastMs: null, result: null, error: null },
+    });
+  }
+
+  /** Corta la prueba (si sigue) y cierra el resultado. */
+  closeFaceProbe() {
+    if (this.probe) this.send({ type: "faceProbe", on: false });
+    this.probe = null;
+    if (this.store.get().faceProbe) this.store.set({ faceProbe: null });
+  }
+
+  private onFaceProbe(msg: Extract<FromWorker, { type: "faceProbe" }>) {
+    const p = this.probe;
+    if (!p) return;
+    const now = performance.now();
+    if (msg.phase === "error") {
+      this.probe = null;
+      void native.logDiagnostic(`prueba del modo cara: ${msg.error}`);
+      this.store.set({
+        faceProbe: { phase: "error", progress: 0, live: null, lastMs: null, result: null, error: msg.error },
+      });
+      return;
+    }
+    if (msg.phase === "loading") return;
+    p.stats ??= new FaceProbeStats(now);
+    p.stats.add(now, msg.ms ?? NaN, msg.reading);
+    if (p.stats.done(now)) {
+      this.send({ type: "faceProbe", on: false });
+      this.probe = null;
+      const result = p.stats.summary(p.handMs);
+      void native.logDiagnostic(probeLogLine(result));
+      this.store.set({
+        faceProbe: { phase: "done", progress: 1, live: null, lastMs: null, result, error: null },
+      });
+      return;
+    }
+    // la vista se refresca unas 8 veces por segundo (no en cada cuadro)
+    if (now - p.lastPub < 120) return;
+    p.lastPub = now;
+    this.store.set({
+      faceProbe: {
+        phase: p.stats.warmingUp ? "warmup" : "measuring",
+        progress: Math.round(p.stats.progress(now) * 100) / 100,
+        live: msg.reading,
+        lastMs: msg.ms === null ? null : Math.round(msg.ms),
+        result: null,
+        error: null,
+      },
+    });
+  }
+
+  // ─────────────────────────── tutorial ───────────────────────────
+
+  /** Abre el tutorial de uso inicial. Mientras dura el control queda en pausa. */
+  async openTutorial() {
+    this.closeFaceProbe();
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+    this.tutorial = new TutorialFlow(this.settings.timeOut);
+    this.tutorialKey = "";
+    this.publishTutorial();
+  }
+
+  /** Cierra el tutorial (terminado o salteado): no vuelve a abrirse solo. */
+  closeTutorial() {
+    if (!this.tutorial) return;
+    this.leaveTutorialStep();
+    this.tutorial = null;
+    this.tutorialKey = "";
+    if (!this.settings.tutorialSeen) this.setSetting("tutorialSeen", true);
+    this.store.set({ tutorial: null });
+  }
+
+  tutorialNext() {
+    if (!this.tutorial) return;
+    this.leaveTutorialStep();
+    this.tutorial.next();
+    this.enterTutorialStep();
+  }
+
+  tutorialBack() {
+    if (!this.tutorial) return;
+    this.leaveTutorialStep();
+    this.tutorial.back();
+    this.enterTutorialStep();
+  }
+
+  /** Gestos extra: probarlos apaga el modo simple; quedarse con lo simple lo deja como está. */
+  tutorialChooseExtras(want: boolean) {
+    if (!this.tutorial) return;
+    if (want && this.settings.simpleMode) this.setSetting("simpleMode", false);
+    this.tutorial.chooseExtras(want);
+    this.enterTutorialStep();
+  }
+
+  /** Al salir de un paso se corta lo que haya quedado andando (calibración o práctica). */
+  private leaveTutorialStep() {
+    if (this.calib.active) this.cancelCalibration();
+    if (this.practiceSession) this.stopPractice();
+  }
+
+  /** Los pasos de práctica arrancan solos al entrar. */
+  private enterTutorialStep() {
+    const tut = this.tutorial;
+    if (!tut) return;
+    if (tut.step === "basics") void this.startPractice(BASIC_PRACTICE);
+    if (tut.step === "extrasPractice") {
+      const only = extraPracticeSteps(effectiveSettings(this.settings));
+      if (only.length) void this.startPractice(only);
+      else tut.practiceFinished();
+    }
+    this.publishTutorial();
+  }
+
+  private publishTutorial() {
+    const v = this.tutorial?.view() ?? null;
+    const key = v ? JSON.stringify(v) : "";
+    if (key === this.tutorialKey) return;
+    this.tutorialKey = key;
+    this.store.set({ tutorial: v });
   }
 
   // ─────────────────────────── segundo plano ───────────────────────────

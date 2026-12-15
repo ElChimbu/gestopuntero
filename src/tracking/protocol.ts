@@ -1,4 +1,5 @@
 import type { CustomGesture } from "../engine/customPose";
+import type { FaceReading } from "../engine/faceExpr";
 import type {
   Action,
   CalibrationRect,
@@ -59,6 +60,8 @@ export type ToWorker =
   | { type: "faceEnroll"; on: boolean }
   /** grabador de muestras: mandar los puntos crudos de la mano que controla */
   | { type: "record"; on: boolean }
+  /** prueba del modo cara: mientras dura, se corre solo el modelo de caras (no el de manos) */
+  | { type: "faceProbe"; on: boolean }
   | { type: "stream"; readable: ReadableStream<VideoFrame> }
   | { type: "track"; track: MediaStreamTrack }
   | { type: "bitmap"; bitmap: ImageBitmap }
@@ -158,5 +161,7 @@ export type FromWorker =
   | { type: "notice"; text: string; tone: "info" | "warn" }
   /** avance del registro de la cara; con `template` terminó bien, con `failed` se cortó */
   | { type: "faceEnroll"; progress: number; message: string | null; template: FaceTemplate | null; failed: string | null }
+  /** prueba del modo cara: cada cuadro, cuánto tardó el modelo y lo que leyó (solo números) */
+  | { type: "faceProbe"; phase: "loading" | "running" | "error"; ms: number | null; reading: FaceReading | null; error: string | null }
   | FrameResult
   | WorkerStats;

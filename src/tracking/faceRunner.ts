@@ -1,0 +1,78 @@
+// Modelo de caras con expresiones y orientación de la cabeza, dentro del worker de seguimiento.
+// Por ahora lo usa solo la prueba del modo cara (fase 0). Se carga al empezar la prueba y se
+// cierra al terminar. Nada de imagen sale de acá: solo las expresiones y los ángulos.
+
+import { FaceLandmarker } from "@mediapipe/tasks-vision";
+import { exprFromBlendshapes, headAngles, type FaceReading } from "../engine/faceExpr";
+
+type Fileset = Parameters<typeof FaceLandmarker.createFromOptions>[0];
+type Frame = VideoFrame | ImageBitmap;
+
+export class FaceRunner {
+  /** error al cargar el modelo */
+  loadError: string | null = null;
+  private lm: FaceLandmarker | null = null;
+  private loading: Promise<void> | null = null;
+  private lastTs = 0;
+  /** se pidió el modelo y no se cerró: si termina de cargar después de cerrar, se descarta */
+  private wanted = false;
+
+  get ready(): boolean {
+    return this.lm !== null;
+  }
+
+  /** Carga el modelo si todavía no está (una sola vez aunque se pida varias). */
+  ensure(fileset: Fileset | null, url: string | null, delegate: "GPU" | "CPU" | null, beforeCreate: () => Promise<void>): void {
+    this.wanted = true;
+    if (this.lm || this.loading || !fileset || !url || !delegate) return;
+    this.loadError = null;
+    this.loading = beforeCreate()
+      .then(() =>
+        FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: url, delegate },
+          runningMode: "VIDEO",
+          // el modo cara sigue a una sola persona
+          numFaces: 1,
+          outputFaceBlendshapes: true,
+          outputFacialTransformationMatrixes: true,
+        }),
+      )
+      .then((lm) => {
+        if (this.wanted) this.lm = lm;
+        else lm.close();
+      })
+      .catch((e) => {
+        this.loadError = `No se pudo cargar el modelo de caras: ${String(e)}`;
+      })
+      .finally(() => {
+        this.loading = null;
+      });
+  }
+
+  /** Un cuadro: lo que leyó (null si no vio cara) y cuánto tardó el modelo. */
+  detect(frame: Frame, t: number): { reading: FaceReading | null; ms: number } | null {
+    if (!this.lm) return null;
+    const ts = Math.max(t, this.lastTs + 0.01);
+    this.lastTs = ts;
+    const t0 = performance.now();
+    const res = this.lm.detectForVideo(frame, ts);
+    const ms = performance.now() - t0;
+    const cats = res.faceBlendshapes?.[0]?.categories;
+    if (!res.faceLandmarks?.length || !cats) return { reading: null, ms };
+    const angles = headAngles(res.facialTransformationMatrixes?.[0]?.data);
+    return {
+      reading: { expr: exprFromBlendshapes(cats), yaw: angles?.yaw ?? null, pitch: angles?.pitch ?? null },
+      ms,
+    };
+  }
+
+  close(): void {
+    this.wanted = false;
+    try {
+      this.lm?.close();
+    } catch {
+      /* ya cerrado */
+    }
+    this.lm = null;
+  }
+}

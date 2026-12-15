@@ -95,7 +95,7 @@ describe("precisión al mover lento", () => {
   });
 
   it("también afina un arrastre lento y el botón se suelta igual", () => {
-    const on = new Harness({ precisionGain: true, clickMode: "pinch" });
+    const on = new Harness({ precisionGain: true });
     on.at(0.5, 0.5, 15);
     let down = false;
     let up = false;

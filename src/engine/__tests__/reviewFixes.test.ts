@@ -51,7 +51,7 @@ class Worker {
       this.t += FRAME_MS;
       const c = feat(control);
       const hands = other ? [c, feat(other)] : [c];
-      const r = this.two.update(hands, this.t, this.engine.lastSnapAt, this.engine.scrollActive);
+      const r = this.two.update(hands, this.t, this.engine.scrollActive);
       if (r.busy) this.engine.suspend(this.t + 150);
       out.push(...this.engine.updateFeatures(c, this.t).actions);
       if (!this.engine.isButtonDown) out.push(...r.actions);

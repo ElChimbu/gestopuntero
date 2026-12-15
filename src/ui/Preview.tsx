@@ -223,7 +223,8 @@ export function Preview({ s }: Props) {
         {s.enabled && s.engineState === "knob" && (
           <div className="preview-badge right">Volumen: girá la mano · abrí para soltar</div>
         )}
-        {s.practice && <div className="preview-badge right">Práctica: el mouse no se mueve</div>}
+        {(s.practice || s.tutorial) && <div className="preview-badge right">Práctica: el mouse no se mueve</div>}
+        {s.faceProbe && <div className="preview-badge right">Prueba del modo cara: el mouse no se mueve</div>}
         {s.camera === "running" && s.model === "ready" && s.quality.length > 0 && (
           <ul className="quality">
             {s.quality.map((q) => (
@@ -252,7 +253,7 @@ export function Preview({ s }: Props) {
         )}
         {s.timeOutProgress > 0 && (
           <div className="preview-badge">
-            {`Tiempo fuera: sostené la «T»… ${Math.round(s.timeOutProgress * 100)} % (${s.enabled ? "pausa" : "reactiva"})`}
+            {`Tiempo fuera: sostené la «T»… ${Math.round(s.timeOutProgress * 100)} % (${s.tutorial ? "práctica" : s.enabled ? "pausa" : "reactiva"})`}
           </div>
         )}
         {s.enabled && s.frameProgress > 0 && s.frameProgress < 1 && (

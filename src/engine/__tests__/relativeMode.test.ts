@@ -11,7 +11,7 @@ class Run {
   readonly e: GestureEngine;
   readonly log: Action[] = [];
   constructor(mode: PointerMode) {
-    this.e = new GestureEngine({ pointerMode: mode, clickMode: "pinch" }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
+    this.e = new GestureEngine({ pointerMode: mode }, rectFromCorners({ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }));
     this.log.push(...this.e.setEnabled(true));
   }
   hand(o: SynthOptions | null, n = 1) {

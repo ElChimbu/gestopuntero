@@ -73,7 +73,7 @@ export type TwoHandEvent = "clap" | "frame" | "zoom";
  */
 const FRAME_RELEASE_MS = 350;
 
-/** Espera para decidir un sonido: deja ver si coincidió con un chasquido de la mano que controla. */
+/** Espera para decidir un sonido: deja ver si las dos manos estaban a la vista. */
 const AUDIO_DECIDE_MS = 250;
 
 export class TwoHandGestures {
@@ -134,14 +134,11 @@ export class TwoHandGestures {
   }
 
   /**
-   * @param snapAt momento del último chasquido de la mano que controla (para no confundirlo
-   *               con un aplauso: los dos suenan).
    * @param scrolling la mano que controla está haciendo scroll con el puño: no arranca el zoom.
    */
   update(
     hands: HandFeatures[],
     t: number,
-    snapAt = -Infinity,
     scrolling = false,
   ): { actions: Action[]; events: TwoHandEvent[]; busy: boolean } {
     const actions: Action[] = [];
@@ -162,10 +159,9 @@ export class TwoHandGestures {
         const seen = this.twoHandTimes.filter(
           (x) => x >= a - cfg.clapAudioHandsWindowMs && x <= a + AUDIO_DECIDE_MS,
         ).length;
-        const isSnap = Math.abs(snapAt - a) < 350;
         // Dos puños que chocan durante el zoom también suenan: eso no es un aplauso.
         const zoomingNow = this.zoomRef !== null || t - this.zoomLastSeen < 500;
-        if (seen >= 2 && !isSnap && !zoomingNow && t >= this.clapCooldownUntil) this.fireClap(t, actions, events);
+        if (seen >= 2 && !zoomingNow && t >= this.clapCooldownUntil) this.fireClap(t, actions, events);
       }
 
       // 2) solo video

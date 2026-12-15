@@ -1,7 +1,6 @@
 // Perfiles por aplicación: ajustes que cambian solos según la app al frente (por ejemplo, scroll
 // más rápido en el navegador, sin inercia en Excel, o gestos en pausa en un juego).
 
-import { CLICK_MODES, type ClickMode } from "../engine/types";
 import type { Settings } from "./settings";
 
 export interface AppProfile {
@@ -12,11 +11,10 @@ export interface AppProfile {
   scrollSpeed?: number;
   scrollInertia?: boolean;
   smoothing?: number;
-  clickMode?: ClickMode;
 }
 
 /** Campos que un perfil puede cambiar (el resto sale de los ajustes generales). */
-export const OVERRIDABLE = ["scrollSpeed", "scrollInertia", "smoothing", "clickMode"] as const;
+export const OVERRIDABLE = ["scrollSpeed", "scrollInertia", "smoothing"] as const;
 export type Overridable = (typeof OVERRIDABLE)[number];
 
 import type { ForegroundApp } from "../native/bridge";
@@ -74,7 +72,6 @@ export function applyAppProfile(st: Settings, p: AppProfile | null): Settings {
   if (p.scrollSpeed !== undefined) out.scrollSpeed = p.scrollSpeed;
   if (p.scrollInertia !== undefined) out.scrollInertia = p.scrollInertia;
   if (p.smoothing !== undefined) out.smoothing = p.smoothing;
-  if (p.clickMode !== undefined) out.clickMode = p.clickMode;
   return out;
 }
 
@@ -117,7 +114,6 @@ export function sanitizeProfiles(raw: unknown): AppProfile[] {
     if (typeof p.scrollSpeed === "number" && p.scrollSpeed >= 1 && p.scrollSpeed <= 40) clean.scrollSpeed = p.scrollSpeed;
     if (typeof p.scrollInertia === "boolean") clean.scrollInertia = p.scrollInertia;
     if (typeof p.smoothing === "number" && p.smoothing >= 0 && p.smoothing <= 1) clean.smoothing = p.smoothing;
-    if (p.clickMode !== undefined && CLICK_MODES.includes(p.clickMode)) clean.clickMode = p.clickMode;
     out.push(clean);
   }
   return out;

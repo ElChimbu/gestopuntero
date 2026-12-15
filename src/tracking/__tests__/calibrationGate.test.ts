@@ -9,7 +9,7 @@ describe("calibración pospuesta con el cursor ocupado", () => {
     expect(cursorBusy("pointing", false)).toBe(false);
     expect(cursorBusy("searching", false)).toBe(false);
     expect(cursorBusy("paused", false)).toBe(false);
-    expect(cursorBusy("pinching", false)).toBe(true); // modo chasquido: pinza sin botón todavía
+    expect(cursorBusy("pinching", false)).toBe(true);
     expect(cursorBusy("dragging", true)).toBe(true);
     expect(cursorBusy("scrolling", false)).toBe(true);
     expect(cursorBusy("pointing", true)).toBe(true);

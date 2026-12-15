@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Action, EngineState } from "../../engine/types";
 import { PracticeSession, type PracticeOptions } from "../practice";
 
-const ALL: PracticeOptions = { clickMode: "both", middleClick: true, rightClick: true, clap: true, frame: true };
+const ALL: PracticeOptions = { middleClick: true, rightClick: true, clap: true, frame: true };
 
 class Feed {
   t = 0;
@@ -26,10 +26,10 @@ class Feed {
 describe("práctica guiada", () => {
   it("arma los pasos según la configuración", () => {
     expect(new PracticeSession(ALL).steps.map((s) => s.id)).toEqual([
-      "open", "pinchHold", "pinchClick", "snap", "middle", "right", "fist", "clap", "frame",
+      "open", "pinchHold", "pinchClick", "middle", "right", "fist", "clap", "frame",
     ]);
-    const min = new PracticeSession({ clickMode: "snap", middleClick: false, rightClick: false, clap: false, frame: false });
-    expect(min.steps.map((s) => s.id)).toEqual(["open", "pinchHold", "snap", "fist"]);
+    const min = new PracticeSession({ middleClick: false, rightClick: false, clap: false, frame: false });
+    expect(min.steps.map((s) => s.id)).toEqual(["open", "pinchHold", "pinchClick", "fist"]);
     // deslizar solo se practica si está activado (viene apagado por defecto)
     expect(new PracticeSession({ ...ALL, swipe: false }).steps.some((s) => s.id === "swipe")).toBe(false);
     expect(new PracticeSession({ ...ALL, swipe: true }).steps.some((s) => s.id === "swipe")).toBe(true);
@@ -105,8 +105,6 @@ describe("práctica guiada", () => {
       f.go(3, { state: "pinching", actions: [{ type: "leftDown", x: 0.5, y: 0.5 }] });
       f.go(3, { state: "pointing", actions: [{ type: "leftUp" }] });
     }
-    expect(p.current?.id).toBe("snap");
-    f.go(2, { actions: [{ type: "leftDown", x: 0.5, y: 0.5 }, { type: "leftUp" }] });
     expect(p.current?.id).toBe("middle");
     f.go(1, { actions: [{ type: "middleClick", x: 0.5, y: 0.5 }] });
     f.go(1, { actions: [{ type: "rightClick", x: 0.5, y: 0.5 }] });
