@@ -65,7 +65,7 @@ import {
   type ProfileMode,
 } from "./profiles";
 import { QUALITY_TEXT, QualityMonitor, type QualityIssue } from "./quality";
-import type { CustomInfo, FromWorker, HandDebug, ToWorker, WorkerStats } from "./protocol";
+import type { CustomInfo, FaceFrameInfo, FromWorker, HandDebug, ToWorker, WorkerStats } from "./protocol";
 import {
   aspectMismatch,
   aspectName,
@@ -74,6 +74,7 @@ import {
   loadSettings,
   saveAdminFace,
   saveSettings,
+  type InputMode,
   type Settings,
   type StoredCalibration,
 } from "./settings";
@@ -83,6 +84,8 @@ import { pinchThresholds, wantsTwoHands, workerConfig } from "./workerConfig";
 import { effectiveSettings, HaloTracker } from "./simpleMode";
 import { BASIC_PRACTICE, extraPracticeSteps, TutorialFlow, type TutorialView } from "./tutorial";
 import { FaceProbeStats, probeLogLine, type FaceProbeSummary } from "./faceProbe";
+import { FaceCalibration, type FaceCalibResult, type FaceCalibView } from "./faceCalibration";
+import type { FaceGesture } from "../engine/faceEngine";
 import type { FaceReading } from "../engine/faceExpr";
 
 export type { BackgroundTestResult } from "./background";
@@ -160,6 +163,17 @@ export interface PipelineState {
   tutorial: TutorialView | null;
   /** prueba del modo cara (fase 0): cuánto tarda el modelo de caras en esta PC */
   faceProbe: FaceProbeView | null;
+  /** modo cara: estado del modelo de caras */
+  faceModel: "off" | "loading" | "ready" | "error";
+  faceModelError: string | null;
+  /** modo cara: calibración de las expresiones en curso */
+  faceCalib: FaceCalibView | null;
+  /** la calibración de esquinas en curso es la de la cabeza (modo cara) */
+  calibForFace: boolean;
+  /** modo cara: gesto que se está sosteniendo (avance en décimos) */
+  faceHolding: { gesture: FaceGesture; progress: number } | null;
+  /** modo cara: ojos cerrados, avance hacia la pausa (en décimos) */
+  faceEyes: number;
   /** grabador de muestras en curso */
   recording: RecorderView | null;
   /** registrando un gesto propio por zonas, o agregándole una perspectiva (Mis gestos) */
@@ -234,6 +248,8 @@ export const live = {
   state: "paused" as EngineState,
   /** avance del clic por permanencia (0..1) */
   dwell: 0,
+  /** modo cara: expresiones leídas, gesto que se sostiene y ojos cerrados */
+  face: null as FaceFrameInfo | null,
   updatedAt: 0,
 };
 
@@ -353,6 +369,12 @@ class Pipeline {
       practice: null,
       tutorial: null,
       faceProbe: null,
+      faceModel: this.settings.inputMode === "face" ? "loading" : "off",
+      faceModelError: null,
+      faceCalib: null,
+      calibForFace: false,
+      faceHolding: null,
+      faceEyes: 0,
       recording: null,
       recordResult: null,
       customRecording: null,
@@ -617,6 +639,7 @@ class Pipeline {
     // activar el control (botón, atajo o el final del tutorial) cierra el tutorial
     if (on && this.tutorial) this.closeTutorial();
     if (on && this.store.get().faceProbe) this.closeFaceProbe();
+    if (on) this.cancelExprCalibration();
     this.store.set({ enabled: on });
     this.syncTextFocusWatch();
     this.syncUiMagnet();
@@ -1027,15 +1050,82 @@ class Pipeline {
 
   startCalibration(target: ProfileId = "desk") {
     this.closeFaceProbe();
+    this.cancelExprCalibration();
     if (this.store.get().enabled) void this.setEnabled(false);
     if (this.practiceSession) this.stopPractice();
-    this.calib.start(target);
-    this.store.set(this.calib.view());
+    const face = this.settings.inputMode === "face";
+    this.calib.start(target, face);
+    this.store.set({ ...this.calib.view(), calibForFace: face });
   }
 
   cancelCalibration() {
     this.calib.cancel();
     this.store.set(this.calib.view());
+  }
+
+  // ─────────────────────────── modo cara ───────────────────────────
+
+  /**
+   * Cambia entre manos y cara. Pausa el control y corta lo que esté en curso (práctica,
+   * calibración, prueba, grabación): cada modo tiene su pantalla y sus calibraciones.
+   */
+  setInputMode(m: InputMode) {
+    if (m === this.settings.inputMode) return;
+    if (this.store.get().enabled) void this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    this.cancelExprCalibration();
+    this.closeFaceProbe();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+    if (this.customRec) this.cancelCustomRecording();
+    if (this.customTesting) this.stopCustomTest();
+    if (this.tutorial) this.closeTutorial();
+    live.face = null;
+    this.store.set({ faceModel: m === "face" ? "loading" : "off", faceModelError: null, faceHolding: null, faceEyes: 0 });
+    this.setSetting("inputMode", m);
+    void native.logDiagnostic(`modo de uso: ${m === "face" ? "cara" : "manos"}`);
+  }
+
+  /** Calibración de las expresiones (modo cara): cara neutra, hablando y cada gesto. */
+  private exprCalib: FaceCalibration | null = null;
+
+  startExprCalibration() {
+    if (this.store.get().enabled) void this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    this.closeFaceProbe();
+    this.exprCalib = new FaceCalibration();
+    this.store.set({ faceCalib: this.exprCalib.view(performance.now()) });
+  }
+
+  cancelExprCalibration() {
+    this.exprCalib = null;
+    if (this.store.get().faceCalib) this.store.set({ faceCalib: null });
+  }
+
+  /** Saltea el gesto en pantalla: queda con el umbral de fábrica. */
+  skipExprStep() {
+    if (!this.exprCalib) return;
+    const res = this.exprCalib.skip();
+    if (res) this.saveExprCalibration(res);
+    this.store.set({ faceCalib: this.exprCalib.view(performance.now()) });
+  }
+
+  private saveExprCalibration(res: FaceCalibResult) {
+    // todo salteado o sin separar: queda de fábrica (no figura como calibrado)
+    const any = res.weak.length < Object.keys(res.levels).length;
+    this.setSetting("faceThresholds", any ? res.thresholds : null);
+    const parts = (Object.keys(res.levels) as (keyof FaceCalibResult["levels"])[]).map(
+      (k) => `${k} ${res.levels[k].base.toFixed(2)}→${res.levels[k].peak.toFixed(2)}`,
+    );
+    void native.logDiagnostic(
+      `modo cara: expresiones calibradas (${parts.join(", ")})${res.weak.length ? `; sin separar: ${res.weak.join(", ")}` : ""}`,
+    );
+  }
+
+  /** Vuelve a lo de fábrica: el área de la cabeza o los umbrales de las expresiones. */
+  resetFaceCalibration(which: "rect" | "thresholds") {
+    if (which === "rect") this.setSetting("faceRect", null);
+    else this.setSetting("faceThresholds", null);
   }
 
   /** Marca la esquina actual sin esperar (barra espaciadora o botón). */
@@ -1059,6 +1149,15 @@ class Pipeline {
   }
 
   private saveCalibration(res: NonNullable<ReturnType<CornerCalibrator["capture"]>>) {
+    if (this.calib.forFace) {
+      // modo cara: el área de la cabeza es una sola (no depende del tamaño de la mano)
+      this.setSetting("faceRect", res.rect);
+      const r = res.rect;
+      void native.logDiagnostic(
+        `modo cara: área de la cabeza x ${r.left.toFixed(2)}–${r.right.toFixed(2)}, y ${r.top.toFixed(2)}–${r.bottom.toFixed(2)}`,
+      );
+      return;
+    }
     const s = this.store.get();
     const profiles: CameraProfiles = {
       ...s.profiles,
@@ -1100,6 +1199,12 @@ class Pipeline {
       case "faceProbe":
         this.onFaceProbe(msg);
         break;
+      case "faceModel":
+        if (this.settings.inputMode !== "face") break;
+        this.store.set({ faceModel: msg.state, faceModelError: msg.error });
+        if (msg.state === "error") void native.logDiagnostic(`modo cara: no cargó el modelo de caras: ${msg.error}`);
+        else if (msg.state === "ready") void native.logDiagnostic("modo cara: modelo de caras listo");
+        break;
       case "stats":
         this.onStats(msg);
         break;
@@ -1135,8 +1240,9 @@ class Pipeline {
     // Aviso en pantalla si la mano se perdió con el botón presionado.
     if (actions.some((a) => a.type === "leftUp") && r.state === "searching" &&
         (this.lastState === "dragging" || this.lastState === "pinching")) {
-      void native.hudMessage("Se perdió la mano: se soltó el botón", "warn");
-      void native.logDiagnostic("mano perdida con el botón presionado: liberado");
+      const what = r.face ? "la cara" : "la mano";
+      void native.hudMessage(`Se perdió ${what}: se soltó el botón`, "warn");
+      void native.logDiagnostic(`${what} perdida con el botón presionado: liberado`);
     }
     this.lastState = r.state;
 
@@ -1152,6 +1258,7 @@ class Pipeline {
     live.handVisible = r.handVisible;
     live.state = r.state;
     live.dwell = r.dwell;
+    live.face = r.face;
     live.updatedAt = t;
     this.syncDwell(r.dwell);
     {
@@ -1171,6 +1278,10 @@ class Pipeline {
       timeOutProgress: r.timeOut ? Math.round(r.timeOut.progress * 10) / 10 : 0,
     });
     this.onCustomResult(r.custom);
+    if (r.face) {
+      this.onFaceResult(r, t);
+      return;
+    }
     // aviso de cansancio: solo con el brazo en el aire (modo normal) y el control activo
     if (this.store.get().enabled && this.settings.pointerMode === "absolute") {
       if (this.fatigue.update(r.handVisible, t)) {
@@ -1245,6 +1356,43 @@ class Pipeline {
       this.tutorial.frame(r.handVisible, t);
       if (ps?.finished) this.tutorial.practiceFinished();
       this.publishTutorial();
+    }
+  }
+
+  /**
+   * Un cuadro del modo cara: pausa con los ojos, las dos calibraciones. Sin perfiles por tamaño
+   * de mano, ni cámara corrida, ni aviso de cansancio (son cosas de la mano).
+   */
+  private onFaceResult(r: Extract<FromWorker, { type: "result" }>, t: number) {
+    const f = r.face!;
+    const cur0 = this.store.get();
+    if (cur0.faceModel !== "ready") this.store.set({ faceModel: "ready", faceModelError: null });
+    const hold = f.holding ? { gesture: f.holding.gesture, progress: Math.round(f.holding.progress * 10) / 10 } : null;
+    if (hold?.gesture !== cur0.faceHolding?.gesture || hold?.progress !== cur0.faceHolding?.progress)
+      this.store.set({ faceHolding: hold });
+    const eyes = Math.round(f.eyes * 10) / 10;
+    if (eyes !== cur0.faceEyes) this.store.set({ faceEyes: eyes });
+    if (r.timeOut?.event === "toggle") {
+      if (!this.calib.active && !this.exprCalib && !this.store.get().faceProbe) {
+        const on = !this.store.get().enabled;
+        void native.logDiagnostic(`modo cara: ojos cerrados: ${on ? "reactivar" : "pausar"}`);
+        void native.hudMessage(on ? "Control activo" : "Control en pausa: cerrá los ojos 2 s para volver", "info");
+        void this.setEnabled(on);
+      }
+    }
+    if (this.calib.active) {
+      const res = this.calib.frame(r.handVisible ? r.pointer : null, null, t);
+      if (res) this.saveCalibration(res);
+      this.store.set(this.calib.view());
+    }
+    const ec = this.exprCalib;
+    if (ec) {
+      const res = ec.frame(r.face?.reading?.expr ?? null, t);
+      if (res) this.saveExprCalibration(res);
+      const v = ec.view(t);
+      const cur = this.store.get().faceCalib;
+      if (!cur || cur.index !== v.index || cur.progress !== v.progress || cur.recording !== v.recording || cur.noFace !== v.noFace || cur.done !== v.done)
+        this.store.set({ faceCalib: v });
     }
   }
 

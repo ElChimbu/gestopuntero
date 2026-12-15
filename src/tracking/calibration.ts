@@ -37,6 +37,12 @@ export class CornerCalibrator {
   private dwell: { t: number; p: Vec2 }[] = [];
   private corner1: Vec2 | null = null;
   private palms: number[] = [];
+  /** con la cara: se apunta girando la cabeza (la nariz) en lugar del índice */
+  private face = false;
+
+  get forFace(): boolean {
+    return this.face;
+  }
 
   get active(): boolean {
     return this.phase === "corner1" || this.phase === "corner2";
@@ -46,13 +52,19 @@ export class CornerCalibrator {
     return { calibTarget: this.target, calibPhase: this.phase, calibProgress: this.progress, calibMessage: this.message };
   }
 
-  start(target: ProfileId): void {
+  start(target: ProfileId, face = false): void {
     this.target = target;
+    this.face = face;
     this.dwell = [];
     this.corner1 = null;
     this.palms = [];
     this.phase = "corner1";
     this.progress = 0;
+    if (face) {
+      this.message =
+        "Sentado como vas a usar la PC, girá la cabeza para apuntar con la nariz a la esquina SUPERIOR IZQUIERDA de la pantalla y quedate quieto.";
+      return;
+    }
     this.message = `Perfil ${PROFILE_NAMES[target]}: ${
       target === "sofa" ? "sentado donde vas a usarlo, " : "con el codo apoyado, "
     }llevá el índice a la esquina SUPERIOR IZQUIERDA de tu alcance cómodo y quedate quieto.`;
@@ -97,7 +109,9 @@ export class CornerCalibrator {
       this.corner1 = p;
       this.phase = "corner2";
       this.progress = 0;
-      this.message = "Bien. Ahora llevá el índice a la esquina INFERIOR DERECHA de tu alcance cómodo y quedate quieto.";
+      this.message = this.face
+        ? "Bien. Ahora apuntá con la nariz a la esquina INFERIOR DERECHA de la pantalla y quedate quieto."
+        : "Bien. Ahora llevá el índice a la esquina INFERIOR DERECHA de tu alcance cómodo y quedate quieto.";
       return null;
     }
     if (this.phase !== "corner2" || !this.corner1) return null;
@@ -106,14 +120,17 @@ export class CornerCalibrator {
       this.corner1 = null;
       this.phase = "corner1";
       this.progress = 0;
-      this.message =
-        "Las esquinas quedaron muy cerca. Probemos de nuevo: esquina SUPERIOR IZQUIERDA, con un recorrido más amplio.";
+      this.message = this.face
+        ? "Las esquinas quedaron muy cerca. Probemos de nuevo: esquina SUPERIOR IZQUIERDA, girando un poco más la cabeza."
+        : "Las esquinas quedaron muy cerca. Probemos de nuevo: esquina SUPERIOR IZQUIERDA, con un recorrido más amplio.";
       return null;
     }
     const palms = [...this.palms].sort((a, b) => a - b);
     this.phase = "done";
     this.progress = 1;
-    this.message = `Perfil ${PROFILE_NAMES[this.target]} guardado para esta cámara. Ya podés activar el control.`;
+    this.message = this.face
+      ? "Listo: la cabeza ya cubre toda la pantalla. Ya podés activar el control."
+      : `Perfil ${PROFILE_NAMES[this.target]} guardado para esta cámara. Ya podés activar el control.`;
     return { target: this.target, rect, palm: palms.length ? palms[Math.floor(palms.length / 2)] : null };
   }
 }

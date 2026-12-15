@@ -163,4 +163,45 @@ describe("mini-cámara y modo de clic en una configuración vieja", () => {
     stored({ ...DEFAULT_SETTINGS, tutorialSeen: true });
     expect(loadSettings().tutorialSeen).toBe(true);
   });
+
+  it("una config de antes queda en modo manos; el modo cara descarta lo que no sirve", () => {
+    const { inputMode: _a, faceRect: _b, faceThresholds: _c, faceSmoothing: _d, faceClick: _e, ...old } = DEFAULT_SETTINGS;
+    stored(old);
+    const s = loadSettings();
+    expect(s.inputMode).toBe("hands");
+    expect(s.faceRect).toBeNull();
+    expect(s.faceThresholds).toBeNull();
+    expect(s.faceSmoothing).toBe(DEFAULT_SETTINGS.faceSmoothing);
+    expect(s.faceClick).toBe(true);
+
+    const th = { on: 0.6, off: 0.3 };
+    const good = { smile: th, brows: th, jawOpen: th, pucker: th, eyes: th };
+    stored({
+      ...DEFAULT_SETTINGS,
+      inputMode: "face",
+      faceRect: { left: 0.3, right: 0.7, top: 0.4, bottom: 0.6 },
+      faceThresholds: good,
+      faceSmoothing: 3,
+      faceDrag: false,
+    });
+    const f = loadSettings();
+    expect(f.inputMode).toBe("face");
+    expect(f.faceRect).toEqual({ left: 0.3, right: 0.7, top: 0.4, bottom: 0.6 });
+    expect(f.faceThresholds).toEqual(good);
+    expect(f.faceSmoothing).toBe(1);
+    expect(f.faceDrag).toBe(false);
+
+    stored({
+      ...DEFAULT_SETTINGS,
+      inputMode: "pies",
+      faceRect: { left: 0.5, right: 0.5, top: 0.4, bottom: 0.6 },
+      faceThresholds: { ...good, brows: { on: 0.2, off: 0.4 } },
+      faceScroll: "sí",
+    });
+    const b = loadSettings();
+    expect(b.inputMode).toBe("hands");
+    expect(b.faceRect).toBeNull();
+    expect(b.faceThresholds).toBeNull();
+    expect(b.faceScroll).toBe(true);
+  });
 });

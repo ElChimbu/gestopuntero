@@ -1,5 +1,7 @@
 import type { CustomGesture } from "../engine/customPose";
 import type { FaceReading } from "../engine/faceExpr";
+import type { FaceEngineConfig, FaceGesture } from "../engine/faceEngine";
+import type { InputMode } from "./settings";
 import type {
   Action,
   CalibrationRect,
@@ -26,6 +28,21 @@ export interface TrackerConfig {
   adminFace: FaceTemplate | null;
   /** gestos propios (plantillas numéricas de la forma de la mano, sin imagen) */
   customGestures: CustomGesture[];
+  /** con qué se controla: en «face» el worker corre solo el modelo de caras */
+  inputMode: InputMode;
+  /** motor del modo cara */
+  face: Partial<FaceEngineConfig>;
+  /** modo cara: ojos cerrados ~2 s pausan y reactivan */
+  facePause: boolean;
+}
+
+/** modo cara: lo que leyó de la cara en este cuadro (solo números) */
+export interface FaceFrameInfo {
+  reading: FaceReading | null;
+  /** gesto que se está sosteniendo y su avance */
+  holding: { gesture: FaceGesture; progress: number } | null;
+  /** ojos cerrados: avance hacia la pausa (0..1) */
+  eyes: number;
 }
 
 /** gesto propio en curso: índices en `customGestures` (−1 = ninguno) */
@@ -118,6 +135,8 @@ export interface FrameResult {
   raw: RawHand | null;
   /** grabando: las otras manos a la vista (para el aplauso) */
   rawOthers: RawHand[] | null;
+  /** modo cara (null en modo manos); `handVisible` dice si se ve la cara */
+  face: FaceFrameInfo | null;
 }
 
 export interface HandMetrics {
@@ -162,6 +181,8 @@ export type FromWorker =
   | { type: "needBitmaps" }
   /** aviso para el usuario (recuperaciones automáticas) */
   | { type: "notice"; text: string; tone: "info" | "warn" }
+  /** modo cara: estado del modelo de caras */
+  | { type: "faceModel"; state: "loading" | "ready" | "error"; error: string | null }
   /** avance del registro de la cara; con `template` terminó bien, con `failed` se cortó */
   | { type: "faceEnroll"; progress: number; message: string | null; template: FaceTemplate | null; failed: string | null }
   /** prueba del modo cara: cada cuadro, cuánto tardó el modelo y lo que leyó (solo números) */

@@ -1,9 +1,9 @@
 // Modelo de caras con expresiones y orientación de la cabeza, dentro del worker de seguimiento.
-// Por ahora lo usa solo la prueba del modo cara (fase 0). Se carga al empezar la prueba y se
-// cierra al terminar. Nada de imagen sale de acá: solo las expresiones y los ángulos.
+// Lo usan el modo cara y su prueba de rendimiento; se carga al usarlo y se cierra al dejar de
+// usarlo. Nada de imagen sale de acá: solo las expresiones, los ángulos y el puntero de la cabeza.
 
 import { FaceLandmarker } from "@mediapipe/tasks-vision";
-import { exprFromBlendshapes, headAngles, type FaceReading } from "../engine/faceExpr";
+import { exprFromBlendshapes, facePointer, headAngles, type FaceReading } from "../engine/faceExpr";
 
 type Fileset = Parameters<typeof FaceLandmarker.createFromOptions>[0];
 type Frame = VideoFrame | ImageBitmap;
@@ -21,6 +21,10 @@ export class FaceRunner {
 
   get ready(): boolean {
     return this.lm !== null;
+  }
+
+  get busy(): boolean {
+    return this.loading !== null;
   }
 
   /** Carga el modelo si todavía no está (una sola vez aunque se pida varias). */
@@ -54,7 +58,7 @@ export class FaceRunner {
   }
 
   /** Un cuadro: lo que leyó (null si no vio cara) y cuánto tardó el modelo. */
-  detect(frame: Frame, t: number): { reading: FaceReading | null; ms: number } | null {
+  detect(frame: Frame, t: number, aspect = 4 / 3): { reading: FaceReading | null; ms: number } | null {
     if (!this.lm) return null;
     const ts = Math.max(t, this.lastTs + 0.01);
     this.lastTs = ts;
@@ -65,7 +69,12 @@ export class FaceRunner {
     if (!res.faceLandmarks?.length || !cats) return { reading: null, ms };
     const angles = headAngles(res.facialTransformationMatrixes?.[0]?.data);
     return {
-      reading: { expr: exprFromBlendshapes(cats), yaw: angles?.yaw ?? null, pitch: angles?.pitch ?? null },
+      reading: {
+        expr: exprFromBlendshapes(cats),
+        yaw: angles?.yaw ?? null,
+        pitch: angles?.pitch ?? null,
+        pointer: facePointer(res.faceLandmarks[0], aspect),
+      },
       ms,
     };
   }

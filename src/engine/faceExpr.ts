@@ -22,6 +22,51 @@ export interface FaceReading {
   /** giro de la cabeza a los costados y arriba/abajo, en grados (null sin matriz) */
   yaw: number | null;
   pitch: number | null;
+  /**
+   * puntero de la cabeza (ver `facePointer`): crece hacia tu derecha y hacia abajo, como el índice
+   * en la imagen espejada. null si no se pudo calcular.
+   */
+  pointer?: { x: number; y: number } | null;
+}
+
+export interface FacePoint3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** puntas de la nariz, comisuras externas de los ojos y bordes de la cara en la malla de MediaPipe */
+const NOSE = [1, 4] as const;
+const EYE_R = 33;
+const EYE_L = 263;
+const EDGE_R = 234;
+const EDGE_L = 454;
+/** a cara de frente, la punta de la nariz queda unas 0,4 distancias entre ojos debajo de los ojos */
+const NOSE_DROP = 0.4;
+
+/**
+ * Puntero de la cabeza: dónde queda la punta de la nariz respecto del centro de la cara, en
+ * distancias entre ojos. Mover toda la cabeza de lugar no lo cambia; girarla sí (la nariz sobresale
+ * y se corre hacia el lado al que mirás). x crece al girar hacia TU derecha y y al bajar la cabeza,
+ * como el puntero de la mano en la imagen espejada; con la cara de frente da cerca de (0,5; 0,5).
+ * `aspect` = ancho / alto de la imagen (x y z de MediaPipe vienen en anchos de imagen).
+ */
+export function facePointer(lm: ArrayLike<FacePoint3>, aspect: number): { x: number; y: number } | null {
+  if (lm.length <= EDGE_L) return null;
+  const P = (i: number) => ({ x: lm[i].x * aspect, y: lm[i].y, z: lm[i].z * aspect });
+  const er = P(EYE_R);
+  const el = P(EYE_L);
+  const eyeDist = Math.hypot(er.x - el.x, er.y - el.y, er.z - el.z);
+  if (!(eyeDist > 1e-4)) return null;
+  const nose = NOSE.map(P).reduce((a, p) => ({ x: a.x + p.x / NOSE.length, y: a.y + p.y / NOSE.length }), { x: 0, y: 0 });
+  const er2 = P(EDGE_R);
+  const el2 = P(EDGE_L);
+  const midX = (er2.x + el2.x) / 2;
+  const eyesY = (er.y + el.y) / 2;
+  // la imagen no está espejada: tu derecha es la izquierda de la imagen
+  const x = 0.5 + (midX - nose.x) / eyeDist;
+  const y = 0.5 + (nose.y - eyesY) / eyeDist - NOSE_DROP;
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
 export const EXPR_KEYS = ["brows", "jawOpen", "smile", "pucker", "blinkL", "blinkR"] as const satisfies readonly (keyof FaceExpr)[];

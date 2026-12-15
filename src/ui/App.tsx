@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { MonitorInfo } from "../native/bridge";
 import { pipeline, type PipelineState } from "../tracking/pipeline";
 import type { Settings } from "../tracking/settings";
@@ -11,6 +11,8 @@ import { Preview } from "./Preview";
 import { PracticePanel } from "./PracticePanel";
 import { Tutorial } from "./Tutorial";
 import { FaceProbePanel } from "./FaceProbePanel";
+import { Slider, Toggle } from "./controls";
+import { FaceCalibPanel, FaceMain, FaceSide, ModeTabs } from "./FaceMode";
 import { CustomGesturesCard } from "./CustomGestures";
 
 function useStore(): PipelineState {
@@ -18,6 +20,7 @@ function useStore(): PipelineState {
 }
 
 function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" | "active"; detail: string } {
+  if (s.settings.inputMode === "face") return faceStatusOf(s);
   if (!s.enabled) return { label: "En pausa", tone: "paused", detail: "El mouse no se mueve con la mano" };
   if (s.appPaused) {
     return {
@@ -52,6 +55,36 @@ function statusOf(s: PipelineState): { label: string; tone: "paused" | "search" 
             : s.hands > 1
               ? "Apuntando · dos manos a la vista"
               : "Apuntando";
+  return { label: "Control activo", tone: "active", detail };
+}
+
+function faceStatusOf(s: PipelineState): { label: string; tone: "paused" | "search" | "active"; detail: string } {
+  if (!s.enabled)
+    return {
+      label: "En pausa",
+      tone: "paused",
+      detail: s.settings.facePause ? "El mouse no se mueve con la cara · cerrá los ojos 2 s para activar" : "El mouse no se mueve con la cara",
+    };
+  if (s.appPaused) {
+    return {
+      label: "En pausa",
+      tone: "paused",
+      detail: `Gestos en pausa en ${appName(s.foregroundApp?.exe ?? "")} (perfil de la app). Cambiá de app para seguir.`,
+    };
+  }
+  if (s.camera !== "running" || s.faceModel !== "ready" || s.engineState === "searching" || s.engineState === "paused") {
+    return {
+      label: "Buscando cara",
+      tone: "search",
+      detail: s.dozing ? "En reposo para ahorrar energía: mirá a la cámara" : "Mirá a la cámara con la cara bien iluminada",
+    };
+  }
+  const detail =
+    s.engineState === "dragging"
+      ? "Arrastrando: cerrá la boca para soltar"
+      : s.engineState === "scrolling"
+        ? "Scroll: bajá o subí la cabeza"
+        : "Apuntando con la cabeza";
   return { label: "Control activo", tone: "active", detail };
 }
 
@@ -325,51 +358,6 @@ function formatDate(ms: number) {
   return new Date(ms).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" });
 }
 
-function Toggle({ k, s, children }: { k: keyof Settings; s: PipelineState; children: ReactNode }) {
-  return (
-    <label className="toggle">
-      <input
-        type="checkbox"
-        checked={Boolean(s.settings[k])}
-        onChange={(e) => pipeline.setSetting(k, e.target.checked as never)}
-      />
-      <span className="switch" aria-hidden />
-      <span>{children}</span>
-    </label>
-  );
-}
-
-function Slider(props: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  format: (v: number) => string;
-  ends: [string, string];
-  onChange: (v: number) => void;
-}) {
-  return (
-    <label className="slider">
-      <span>
-        {props.label} <output>{props.format(props.value)}</output>
-      </span>
-      <input
-        type="range"
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        value={props.value}
-        onChange={(e) => props.onChange(Number(e.target.value))}
-      />
-      <small className="range-ends">
-        <span>{props.ends[0]}</span>
-        <span>{props.ends[1]}</span>
-      </small>
-    </label>
-  );
-}
-
 /** Esquema de los monitores tal como están dispuestos en Windows. */
 function MonitorMap({ monitors, mode }: { monitors: MonitorInfo[]; mode: string }) {
   if (!monitors.length) return null;
@@ -428,7 +416,8 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const canEnable = s.camera === "running" && s.model === "ready";
+  const face = st.inputMode === "face";
+  const canEnable = s.camera === "running" && s.model === "ready" && (!face || s.faceModel === "ready");
   const calibrating = s.calibPhase === "corner1" || s.calibPhase === "corner2";
   const hk = s.hotkey;
   const recentHud = s.lastHud && Date.now() - s.lastHud.at < 8000 ? s.lastHud : null;
@@ -447,7 +436,7 @@ export function App() {
           <img src="/favicon.png" alt="" width={28} height={28} />
           <div>
             <h1>GestoPuntero</h1>
-            <span>Tu mano como mouse</span>
+            <span>{face ? "Tu cara como mouse" : "Tu mano como mouse"}</span>
           </div>
         </div>
 
@@ -479,6 +468,8 @@ export function App() {
           </span>
         </div>
       </header>
+
+      {!s.tutorial && <ModeTabs s={s} />}
 
       {s.tutorial ? (
         <Tutorial s={s} />
@@ -512,6 +503,10 @@ export function App() {
             <PracticePanel s={s} />
           ) : s.faceProbe ? (
             <FaceProbePanel s={s} />
+          ) : face && s.faceCalib ? (
+            <FaceCalibPanel s={s} />
+          ) : face ? (
+            <FaceMain s={s} />
           ) : s.recording || s.recordResult ? (
             <RecorderPanel s={s} />
           ) : (
@@ -608,6 +603,10 @@ export function App() {
         </section>
 
         <aside className="col-side">
+          {face ? (
+            <FaceSide s={s} />
+          ) : (
+          <>
           <section className="card">
             <div className="card-head">
               <h2>Primeros pasos</h2>
@@ -964,12 +963,14 @@ export function App() {
           </section>
 
           <CustomGesturesCard s={s} />
+          </>
+          )}
 
           <section className="card">
             <h2>Pantallas</h2>
             <MonitorMap monitors={s.monitors} mode={st.monitorMode} />
             <label className="field">
-              <span>El alcance de la mano cubre</span>
+              <span>{face ? "El alcance de la cabeza cubre" : "El alcance de la mano cubre"}</span>
               <select
                 value={st.monitorMode}
                 onChange={(e) => pipeline.setSetting("monitorMode", e.target.value as Settings["monitorMode"])}

@@ -1,6 +1,7 @@
 // Traduce las preferencias guardadas a la configuración del worker (motor, dos manos, mano).
 
 import type { EngineConfig, ScreenLayout } from "../engine/types";
+import { DEFAULT_FACE_RECT, DEFAULT_FACE_THRESHOLDS } from "../engine/faceEngine";
 import type { ToWorker } from "./protocol";
 import type { Settings } from "./settings";
 import { effectiveSettings } from "./simpleMode";
@@ -56,6 +57,20 @@ export function workerConfig(settings: Settings, layout: ScreenLayout): Extract<
       timeOut: st.timeOut,
       customGestures: st.customGestures,
       adminOnly: st.adminOnly,
+      inputMode: st.inputMode,
+      face: {
+        rect: st.faceRect ?? DEFAULT_FACE_RECT,
+        smoothing: st.faceSmoothing,
+        layout,
+        monitorMode: st.monitorMode,
+        thresholds: st.faceThresholds ?? DEFAULT_FACE_THRESHOLDS,
+        click: st.faceClick,
+        rightClick: st.faceRightClick,
+        drag: st.faceDrag,
+        scroll: st.faceScroll,
+        scrollInvert: st.scrollInvert,
+      },
+      facePause: st.facePause,
     },
   };
 }

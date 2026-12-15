@@ -15,10 +15,12 @@ import { ruleLabel } from "./recorder";
 import { WindowSwitcher } from "../engine/switcher";
 import { AdminFace } from "./adminFace";
 import { FaceRunner } from "./faceRunner";
+import { EyesToggle, FaceEngine } from "../engine/faceEngine";
+import type { InputMode } from "./settings";
 import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
 import type { Action, Handedness, Vec2 } from "../engine/types";
-import type { FromWorker, CustomInfo, HandDebug, TimeOutInfo, ToWorker } from "./protocol";
+import type { FromWorker, CustomInfo, FrameResult, HandDebug, TimeOutInfo, ToWorker } from "./protocol";
 import { DetectorScheduler, Doze } from "./scheduler";
 import { cursorBusy, DeferredCalibration } from "./calibrationGate";
 
@@ -73,6 +75,99 @@ let recording = false;
 const faceRunner = new FaceRunner();
 let faceProbeOn = false;
 let lastProbeWait = 0;
+/** con qué se controla: en modo cara se corre solo el modelo de caras y su motor */
+let inputMode: InputMode = "hands";
+const faceEngine = new FaceEngine();
+const eyes = new EyesToggle();
+let facePause = true;
+let faceModelPosted = "";
+
+/** Avisa el estado del modelo de caras (solo cuando cambia). */
+function postFaceModel() {
+  const state = faceRunner.ready ? "ready" : faceRunner.loadError ? "error" : "loading";
+  const key = state + (faceRunner.loadError ?? "");
+  if (key === faceModelPosted) return;
+  faceModelPosted = key;
+  post({ type: "faceModel", state, error: faceRunner.loadError });
+}
+
+/** El modelo de caras que hace falta ahora: el del modo cara, o el de la prueba (quizás en la CPU). */
+function syncFaceRunner(probeCpu = false) {
+  if (!fileset || !currentDelegate) return;
+  const want: "GPU" | "CPU" | null = faceProbeOn ? (probeCpu ? "CPU" : currentDelegate) : inputMode === "face" ? currentDelegate : null;
+  if (want === null) {
+    faceRunner.close();
+    return;
+  }
+  if (faceRunner.ready && faceRunner.delegate !== want) faceRunner.close();
+  faceRunner.ensure(fileset, faceModelUrl, want, ensureModuleFactory);
+}
+
+/** Cambia entre manos y cara: suelta todo lo de un modo antes de pasar al otro. */
+function setInputMode(m: InputMode) {
+  if (m === inputMode) return;
+  const actions = [...engine.forceRelease(), ...switcher.cancel(), ...faceEngine.forceRelease()];
+  twoHands.reset();
+  timeOut.reset();
+  eyes.reset();
+  watchWhilePaused = false;
+  inputMode = m;
+  faceModelPosted = "";
+  post(emptyResult(actions));
+  syncFaceRunner();
+}
+
+/**
+ * Un cuadro del modo cara: la cabeza mueve el cursor y las expresiones hacen los clics. Los ojos
+ * cerrados ~2 s pausan o reactivan (como la «T»): por eso se mira también en pausa.
+ */
+function faceFrame(frame: VideoFrame | ImageBitmap) {
+  idleNow = !enabled && !visible && !watchWhilePaused;
+  if (idleNow) return;
+  if (!doze.shouldProcess(performance.now())) return;
+  measureLuma(frame);
+  // el que quedó cargado para la prueba «sin placa de video» corre en la CPU: volver a la placa
+  if (faceRunner.ready && faceRunner.delegate !== currentDelegate) syncFaceRunner();
+  postFaceModel();
+  if (!faceRunner.ready) {
+    if (!faceRunner.busy && !faceRunner.loadError) syncFaceRunner();
+    return;
+  }
+  const w = "displayWidth" in frame ? frame.displayWidth : frame.width;
+  const h = "displayHeight" in frame ? frame.displayHeight : frame.height;
+  let t = performance.now();
+  if (t <= lastTs) t = lastTs + 0.01;
+  lastTs = t;
+  const t0 = performance.now();
+  const r = faceRunner.detect(frame, t, w / h);
+  const reading = r?.reading ?? null;
+  doze.report(reading !== null, t);
+
+  let timeOutInfo: TimeOutInfo | null = null;
+  if (facePause) {
+    const ev = eyes.update(reading?.expr ?? null, faceEngine.config.thresholds.eyes, t);
+    let event: TimeOutInfo["event"] = null;
+    // con «solo el admin», los ojos solo pausan: reactivar queda para la «T» del admin o el atajo
+    if (ev.toggle && (enabled || !admin.gating)) {
+      event = "toggle";
+      if (enabled) watchWhilePaused = true;
+    }
+    timeOutInfo = { progress: ev.progress, event, faceScore: null };
+  }
+  const out = faceEngine.update(reading, t);
+  procAvg = procAvg * 0.9 + (performance.now() - t0) * 0.1;
+  framesDone++;
+  post({
+    ...emptyResult(out.actions),
+    state: out.state,
+    cursor: out.cursor,
+    pointer: reading?.pointer ?? null,
+    handVisible: reading !== null,
+    hands: reading ? 1 : 0,
+    timeOut: timeOutInfo,
+    face: { reading, holding: out.holding, eyes: timeOutInfo?.progress ?? 0 },
+  });
+}
 /** carga el modelo de caras recién cuando se va a usar */
 function syncAdminFace() {
   if (!fileset || !currentDelegate) return;
@@ -156,7 +251,7 @@ function realHandedness(res: HandLandmarkerResult, i: number): Handedness | null
   return null;
 }
 
-function emptyResult(actions: Action[]): FromWorker {
+function emptyResult(actions: Action[]): FrameResult {
   return {
     type: "result",
     actions,
@@ -182,6 +277,7 @@ function emptyResult(actions: Action[]): FromWorker {
     switcher: switcher.active,
     raw: null,
     rawOthers: null,
+    face: null,
   };
 }
 
@@ -243,13 +339,15 @@ function probeFrame(frame: VideoFrame | ImageBitmap) {
   if (t <= lastTs) t = lastTs + 0.01;
   lastTs = t;
   try {
-    const r = faceRunner.detect(frame, t);
+    const fw = "displayWidth" in frame ? frame.displayWidth : frame.width;
+    const fh = "displayHeight" in frame ? frame.displayHeight : frame.height;
+    const r = faceRunner.detect(frame, t, fw / fh);
     if (!r) return;
     framesDone++;
     post({ type: "faceProbe", phase: "running", ms: r.ms, reading: r.reading, error: null, delegate: faceRunner.delegate });
   } catch (e) {
     faceProbeOn = false;
-    faceRunner.close();
+    syncFaceRunner();
     post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: `El modelo de caras falló: ${String(e)}`, delegate: null });
   }
 }
@@ -258,6 +356,10 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
   if (!lmOne) return;
   if (faceProbeOn) {
     probeFrame(frame);
+    return;
+  }
+  if (inputMode === "face") {
+    faceFrame(frame);
     return;
   }
   // En pausa y con la ventana oculta no hace falta detectar (ahorro de CPU), salvo que se haya
@@ -472,6 +574,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       switcher: switcher.active,
       raw,
       rawOthers,
+      face: null,
     },
     [...(landmarks ? [landmarks.buffer] : []), ...(raw ? [raw.lm.buffer, ...(raw.world ? [raw.world.buffer] : [])] : [])],
   );
@@ -510,7 +613,7 @@ function stopStream() {
 
 /** Libera el botón si el motor lo tenía presionado (cámara perdida, flujo detenido). */
 function emitRelease() {
-  const actions = [...engine.forceRelease(), ...switcher.cancel()];
+  const actions = [...engine.forceRelease(), ...switcher.cancel(), ...faceEngine.forceRelease()];
   twoHands.reset();
   calibGate.flush(engineBusy());
   if (actions.length || enabled) post(emptyResult(actions));
@@ -627,6 +730,7 @@ async function init(wasmBase: string, modelUrl: string, delegates: ("GPU" | "CPU
         currentDelegate = delegate;
         await syncTwoHandLandmarker();
         syncAdminFace();
+        syncFaceRunner();
         post({ type: "ready", delegate });
         return;
       } catch (e) {
@@ -659,10 +763,11 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         twoHands.reset();
         timeOut.reset();
         lastProbeWait = 0;
-        // simular la PC objetivo: el modelo de caras en la CPU aunque haya placa de video
-        faceRunner.ensure(fileset, faceModelUrl, msg.cpu ? "CPU" : currentDelegate, ensureModuleFactory);
+        syncFaceRunner(!!msg.cpu);
       } else {
-        faceRunner.close();
+        // vuelve el modelo del modo cara (en la placa, si la hay) o se cierra
+        syncFaceRunner();
+        faceModelPosted = "";
         doze.wake(performance.now());
       }
       break;
@@ -714,6 +819,16 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         customGestures = c.customGestures;
         customTracker.reset();
       }
+      if (c.face) {
+        const released = faceEngine.setConfig(c.face);
+        if (released.length) post(emptyResult(released));
+      }
+      if (c.facePause !== undefined && c.facePause !== facePause) {
+        facePause = c.facePause;
+        eyes.reset();
+        if (!facePause && inputMode === "face") watchWhilePaused = false;
+      }
+      if (c.inputMode) setInputMode(c.inputMode);
       if (c.adminOnly !== undefined || c.adminFace !== undefined) {
         const was = admin.gating;
         const prevFace = admin.template?.savedAt ?? null;
@@ -735,7 +850,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       if (enabled) watchWhilePaused = false;
       doze.wake(performance.now());
       twoHands.reset();
-      post(emptyResult([...engine.setEnabled(msg.enabled), ...switcher.cancel()]));
+      post(emptyResult([...engine.setEnabled(msg.enabled), ...switcher.cancel(), ...faceEngine.setEnabled(msg.enabled)]));
       calibGate.flush(engineBusy());
       break;
     }

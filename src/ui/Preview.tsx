@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { DEFAULT_CALIBRATION } from "../engine/types";
+import { DEFAULT_FACE_RECT, type FaceGesture } from "../engine/faceEngine";
 import { live, pipeline, Pipeline, type PipelineState } from "../tracking/pipeline";
 import { QUALITY_TEXT } from "../tracking/quality";
 
@@ -14,6 +15,13 @@ const BONES: [number, number][] = [
 interface Props {
   s: PipelineState;
 }
+
+const FACE_GESTURE_TEXT: Record<FaceGesture, string> = {
+  click: "Sonrisa: clic",
+  right: "Cejas: clic derecho",
+  drag: "Boca abierta: arrastrar",
+  scroll: "Beso: scroll",
+};
 
 /**
  * Vista previa espejada con superposición. El dibujo corre en requestAnimationFrame leyendo
@@ -53,13 +61,15 @@ export function Preview({ s }: Props) {
       ctx.clearRect(0, 0, W, H);
       const st = stateRef.current;
       const fresh = performance.now() - live.updatedAt < 400;
+      const face = st.settings.inputMode === "face";
 
-      // Área calibrada
-      const cal = st.calibration?.rect ?? DEFAULT_CALIBRATION;
+      // Área calibrada (en modo cara: hasta dónde girar la cabeza; el punto es la nariz)
+      const calibrated = face ? !!st.settings.faceRect : !!st.calibration;
+      const cal = face ? (st.settings.faceRect ?? DEFAULT_FACE_RECT) : (st.calibration?.rect ?? DEFAULT_CALIBRATION);
       ctx.save();
       ctx.lineWidth = 2 * dpr;
-      ctx.setLineDash(st.calibration ? [] : [8 * dpr, 6 * dpr]);
-      ctx.strokeStyle = st.calibration ? "rgba(45, 212, 191, 0.85)" : "rgba(255,255,255,0.45)";
+      ctx.setLineDash(calibrated ? [] : [8 * dpr, 6 * dpr]);
+      ctx.strokeStyle = calibrated ? "rgba(45, 212, 191, 0.85)" : "rgba(255,255,255,0.45)";
       ctx.strokeRect(cal.left * W, cal.top * H, (cal.right - cal.left) * W, (cal.bottom - cal.top) * H);
       ctx.restore();
 
@@ -78,6 +88,20 @@ export function Preview({ s }: Props) {
         ctx.restore();
       }
 
+      if (face) {
+        if (fresh && live.pointer) {
+          ctx.save();
+          ctx.fillStyle = live.face?.holding ? "#facc15" : "#2dd4bf";
+          ctx.strokeStyle = "#042f2e";
+          ctx.lineWidth = 2 * dpr;
+          ctx.beginPath();
+          ctx.arc(live.pointer.x * W, live.pointer.y * H, 7 * dpr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        return;
+      }
       if (!fresh || !live.landmarks) return;
       const all = live.landmarks;
       const handsN = Math.floor(all.length / 42);
@@ -175,6 +199,8 @@ export function Preview({ s }: Props) {
   }, []);
 
   const calibrating = s.calibPhase === "corner1" || s.calibPhase === "corner2";
+  const face = s.settings.inputMode === "face";
+  const holding = face && s.enabled ? s.faceHolding : null;
   return (
     <div className="preview-wrap">
       <div className="preview" ref={boxRef}>
@@ -213,10 +239,27 @@ export function Preview({ s }: Props) {
             </button>
           </div>
         )}
-        {s.camera === "running" && s.model === "loading" && (
-          <div className="preview-badge">Cargando modelo de manos…</div>
+        {s.camera === "running" && (face ? s.model === "loading" || s.faceModel === "loading" : s.model === "loading") && (
+          <div className="preview-badge">{face ? "Cargando modelo de caras…" : "Cargando modelo de manos…"}</div>
         )}
-        {s.enabled && s.engineState === "scrolling" && <div className="preview-badge right">Scroll con el puño</div>}
+        {face && s.faceModel === "error" && (
+          <div className="preview-overlay error" role="alert">
+            <strong>No se pudo iniciar el modo cara</strong>
+            <p>{s.faceModelError}</p>
+          </div>
+        )}
+        {face && s.enabled && s.engineState === "scrolling" && (
+          <div className="preview-badge right">Scroll: bajá o subí la cabeza · relajá los labios para terminar</div>
+        )}
+        {face && s.enabled && s.engineState === "dragging" && (
+          <div className="preview-badge right">Arrastrando: cerrá la boca para soltar</div>
+        )}
+        {holding && <div className="preview-badge right">{`${FACE_GESTURE_TEXT[holding.gesture]}… ${Math.round(holding.progress * 100)} %`}</div>}
+        {face && s.faceEyes > 0 && (
+          <div className="preview-badge">{`Ojos cerrados: ${s.enabled ? "pausa" : "reactiva"}… ${Math.round(s.faceEyes * 100)} %`}</div>
+        )}
+        {face && s.faceCalib && <div className="preview-badge right">Calibrando expresiones: el mouse no se mueve</div>}
+        {!face && s.enabled && s.engineState === "scrolling" && <div className="preview-badge right">Scroll con el puño</div>}
         {s.enabled && s.switcherOpen && (
           <div className="preview-badge right">Ventanas: bajá el pulgar pasa · abrí la mano elige · puño cancela · la otra mano apunta</div>
         )}
@@ -225,7 +268,7 @@ export function Preview({ s }: Props) {
         )}
         {(s.practice || s.tutorial) && <div className="preview-badge right">Práctica: el mouse no se mueve</div>}
         {s.faceProbe && <div className="preview-badge right">Prueba del modo cara: el mouse no se mueve</div>}
-        {s.camera === "running" && s.model === "ready" && s.quality.length > 0 && (
+        {!face && s.camera === "running" && s.model === "ready" && s.quality.length > 0 && (
           <ul className="quality">
             {s.quality.map((q) => (
               <li key={q}>{QUALITY_TEXT[q]}</li>
@@ -251,7 +294,7 @@ export function Preview({ s }: Props) {
             {`«${s.customHolding.name}» ${Math.round(s.customHolding.progress * 100)} %`}
           </div>
         )}
-        {s.timeOutProgress > 0 && (
+        {!face && s.timeOutProgress > 0 && (
           <div className="preview-badge">
             {`Tiempo fuera: sostené la «T»… ${Math.round(s.timeOutProgress * 100)} % (${s.tutorial ? "práctica" : s.enabled ? "pausa" : "reactiva"})`}
           </div>
@@ -272,12 +315,16 @@ export function Preview({ s }: Props) {
             </div>
             <p>{s.calibMessage}</p>
             <small>
-              {s.handVisible ? "Quedate quieto ~1 s · Espacio marca ya · Esc cancela" : "No veo tu mano"}
+              {s.handVisible
+                ? "Quedate quieto ~1 s · Espacio marca ya · Esc cancela"
+                : face
+                  ? "No veo tu cara"
+                  : "No veo tu mano"}
             </small>
           </div>
         )}
       </div>
-      <div className="pinch-meter" ref={meterRef} aria-hidden>
+      <div className="pinch-meter" ref={meterRef} aria-hidden hidden={face}>
         <div className="pinch-fill" ref={meterFillRef} />
         <span className="mark close" />
         <span className="mark open" />

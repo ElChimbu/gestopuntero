@@ -5,6 +5,10 @@ import { sanitizeProfiles, type AppProfile } from "./appProfiles";
 import { type CalibrationRect, type MonitorMode, type SwipeTarget } from "../engine/types";
 import type { ControlHand } from "./protocol";
 import { validTemplate, type FaceTemplate } from "../engine/faceId";
+import type { FaceThreshold, FaceThresholds } from "../engine/faceEngine";
+
+/** con qué se controla el cursor: la mano o la cara (cabeza y expresiones) */
+export type InputMode = "hands" | "face";
 
 // Persistencia local (localStorage del WebView, guardado en el perfil de la app).
 
@@ -85,6 +89,24 @@ export interface Settings {
   magnifier: boolean;
   /** aumento de la lupa (1,5–4) */
   magnifierLevel: number;
+  /** con qué se controla: manos o cara (una config de antes queda en manos) */
+  inputMode: InputMode;
+  /** modo cara: área del puntero de la cabeza que cubre la pantalla (null = sin calibrar) */
+  faceRect: CalibrationRect | null;
+  /** modo cara: umbrales de las expresiones calibrados para tu cara (null = de fábrica) */
+  faceThresholds: FaceThresholds | null;
+  /** modo cara: suavizado del cursor (0 = directo, 1 = muy suave) */
+  faceSmoothing: number;
+  /** modo cara: sonrisa = clic */
+  faceClick: boolean;
+  /** modo cara: cejas arriba = clic derecho */
+  faceRightClick: boolean;
+  /** modo cara: boca abierta = arrastrar */
+  faceDrag: boolean;
+  /** modo cara: beso + mover la cabeza = scroll */
+  faceScroll: boolean;
+  /** modo cara: ojos cerrados ~2 s = pausar / reactivar */
+  facePause: boolean;
 }
 
 const KEY = "gp.settings.v1";
@@ -135,7 +157,32 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorHaloSize: 1,
   magnifier: false,
   magnifierLevel: 2.5,
+  inputMode: "hands",
+  faceRect: null,
+  faceThresholds: null,
+  faceSmoothing: 0.6,
+  faceClick: true,
+  faceRightClick: true,
+  faceDrag: true,
+  faceScroll: true,
+  facePause: true,
 };
+
+function validRect(r: unknown): r is CalibrationRect {
+  if (!r || typeof r !== "object") return false;
+  const { left, right, top, bottom } = r as CalibrationRect;
+  return [left, right, top, bottom].every(Number.isFinite) && right - left > 0.01 && bottom - top > 0.01;
+}
+
+function validThresholds(t: unknown): t is FaceThresholds {
+  if (!t || typeof t !== "object") return false;
+  const ok = (x: unknown) => {
+    const v = x as FaceThreshold | undefined;
+    return !!v && Number.isFinite(v.on) && Number.isFinite(v.off) && v.on > v.off && v.off >= 0 && v.on <= 1;
+  };
+  const th = t as FaceThresholds;
+  return ok(th.smile) && ok(th.brows) && ok(th.jawOpen) && ok(th.pucker) && ok(th.eyes);
+}
 
 function safeGet(key: string): string | null {
   try {
@@ -173,6 +220,14 @@ export function loadSettings(): Settings {
     s.cursorHaloSize = Math.min(Math.max(s.cursorHaloSize, 0.5), 2);
     if (!Number.isFinite(s.magnifierLevel)) s.magnifierLevel = DEFAULT_SETTINGS.magnifierLevel;
     s.magnifierLevel = Math.min(Math.max(s.magnifierLevel, 1.5), 4);
+    if (s.inputMode !== "hands" && s.inputMode !== "face") s.inputMode = DEFAULT_SETTINGS.inputMode;
+    s.faceRect = validRect(s.faceRect) ? s.faceRect : null;
+    s.faceThresholds = validThresholds(s.faceThresholds) ? s.faceThresholds : null;
+    if (!Number.isFinite(s.faceSmoothing)) s.faceSmoothing = DEFAULT_SETTINGS.faceSmoothing;
+    s.faceSmoothing = Math.min(Math.max(s.faceSmoothing, 0), 1);
+    for (const k of ["faceClick", "faceRightClick", "faceDrag", "faceScroll", "facePause"] as const) {
+      if (typeof s[k] !== "boolean") s[k] = DEFAULT_SETTINGS[k];
+    }
     // la mano fija (hasta la 0.4.1) se reemplazó por la «T» de tiempo fuera
     delete (s as Partial<Settings> & { handLock?: boolean }).handLock;
     // el clic izquierdo es siempre con la pinza (el chasquido y la pistola se sacaron en la 0.5.2)
