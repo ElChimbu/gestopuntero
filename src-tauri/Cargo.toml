@@ -1,6 +1,6 @@
 [package]
 name = "gestopuntero"
-version = "0.5.3"
+version = "0.5.4"
 description = "Controlá el cursor de Windows con gestos de una mano"
 edition = "2021"
 publish = false
