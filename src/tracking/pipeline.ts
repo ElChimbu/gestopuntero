@@ -207,6 +207,8 @@ export interface FaceProbeView {
   lastMs: number | null;
   result: FaceProbeSummary | null;
   error: string | null;
+  /** simulando una PC sin placa de video */
+  cpu: boolean;
 }
 
 export interface DriftNotice {
@@ -288,7 +290,14 @@ class Pipeline {
   private practiceKey = "";
   private tutorial: TutorialFlow | null = null;
   /** prueba del modo cara en curso: el worker corre solo el modelo de caras */
-  private probe: { stats: FaceProbeStats | null; handMs: number | null; lastPub: number } | null = null;
+  private probe: {
+    stats: FaceProbeStats | null;
+    handMs: number | null;
+    lastPub: number;
+    /** simulando una PC sin placa de video (modelo de caras en la CPU) */
+    cpu: boolean;
+    delegate: "GPU" | "CPU" | null;
+  } | null = null;
   private tutorialKey = "";
   private recovery = new RecoveryPolicy(Date.now());
   private healthTimer: number | undefined;
@@ -1665,7 +1674,7 @@ class Pipeline {
    * expresiones y orientación de la cabeza) y se mide cuánto tarda. El control queda en pausa y
    * no se envía nada a Windows. El resultado queda en el registro de diagnóstico (solo números).
    */
-  async startFaceProbe() {
+  async startFaceProbe(cpu = false) {
     if (this.store.get().enabled) await this.setEnabled(false);
     if (this.calib.active) this.cancelCalibration();
     if (this.practiceSession) this.stopPractice();
@@ -1673,10 +1682,10 @@ class Pipeline {
     if (this.customRec) this.cancelCustomRecording();
     if (this.customTesting) this.stopCustomTest();
     const handMs = this.store.get().procMs;
-    this.probe = { stats: null, handMs: handMs > 0 ? handMs : null, lastPub: 0 };
-    this.send({ type: "faceProbe", on: true });
+    this.probe = { stats: null, handMs: handMs > 0 ? handMs : null, lastPub: 0, cpu, delegate: null };
+    this.send({ type: "faceProbe", on: true, cpu });
     this.store.set({
-      faceProbe: { phase: "loading", progress: 0, live: null, lastMs: null, result: null, error: null },
+      faceProbe: { phase: "loading", progress: 0, live: null, lastMs: null, result: null, error: null, cpu },
     });
   }
 
@@ -1695,20 +1704,21 @@ class Pipeline {
       this.probe = null;
       void native.logDiagnostic(`prueba del modo cara: ${msg.error}`);
       this.store.set({
-        faceProbe: { phase: "error", progress: 0, live: null, lastMs: null, result: null, error: msg.error },
+        faceProbe: { phase: "error", progress: 0, live: null, lastMs: null, result: null, error: msg.error, cpu: p.cpu },
       });
       return;
     }
     if (msg.phase === "loading") return;
+    p.delegate = msg.delegate;
     p.stats ??= new FaceProbeStats(now);
     p.stats.add(now, msg.ms ?? NaN, msg.reading);
     if (p.stats.done(now)) {
       this.send({ type: "faceProbe", on: false });
       this.probe = null;
-      const result = p.stats.summary(p.handMs);
+      const result = p.stats.summary(p.handMs, p.delegate, p.cpu);
       void native.logDiagnostic(probeLogLine(result));
       this.store.set({
-        faceProbe: { phase: "done", progress: 1, live: null, lastMs: null, result, error: null },
+        faceProbe: { phase: "done", progress: 1, live: null, lastMs: null, result, error: null, cpu: p.cpu },
       });
       return;
     }
@@ -1723,6 +1733,7 @@ class Pipeline {
         lastMs: msg.ms === null ? null : Math.round(msg.ms),
         result: null,
         error: null,
+        cpu: p.cpu,
       },
     });
   }

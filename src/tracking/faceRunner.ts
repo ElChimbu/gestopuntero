@@ -11,6 +11,8 @@ type Frame = VideoFrame | ImageBitmap;
 export class FaceRunner {
   /** error al cargar el modelo */
   loadError: string | null = null;
+  /** dónde corre el modelo cargado */
+  delegate: "GPU" | "CPU" | null = null;
   private lm: FaceLandmarker | null = null;
   private loading: Promise<void> | null = null;
   private lastTs = 0;
@@ -38,8 +40,10 @@ export class FaceRunner {
         }),
       )
       .then((lm) => {
-        if (this.wanted) this.lm = lm;
-        else lm.close();
+        if (this.wanted) {
+          this.lm = lm;
+          this.delegate = delegate;
+        } else lm.close();
       })
       .catch((e) => {
         this.loadError = `No se pudo cargar el modelo de caras: ${String(e)}`;
@@ -74,5 +78,6 @@ export class FaceRunner {
       /* ya cerrado */
     }
     this.lm = null;
+    this.delegate = null;
   }
 }

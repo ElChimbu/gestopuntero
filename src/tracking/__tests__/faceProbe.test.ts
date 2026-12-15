@@ -104,4 +104,20 @@ describe("prueba del modo cara", () => {
     const r = new FaceProbeStats(0).summary(null);
     expect(r).toMatchObject({ frames: 0, medianMs: 0, fps: 0, facePct: 0, yawRange: null, handMs: null });
   });
+
+  it("simulando una PC sin placa no se compara con las manos: vale solo el presupuesto", () => {
+    const run = (ms: number) => {
+      const s = new FaceProbeStats(0);
+      for (let t = PROBE_WARMUP_MS; t <= PROBE_WARMUP_MS + PROBE_MEASURE_MS; t += 70) s.add(t, ms, reading());
+      return s;
+    };
+    // 85 ms: con las manos a 80 ms (en la placa) pasaría; en la CPU, contra 77 ms, no
+    expect(run(85).summary(80, "GPU").verdict).toBe("ok");
+    const sim = run(85).summary(80, "CPU", true);
+    expect(sim.handMs).toBeNull();
+    expect(sim.verdict).toBe("tight");
+    expect(sim).toMatchObject({ delegate: "CPU", simulated: true });
+    expect(probeLogLine(sim)).toMatch(/^prueba del modo cara \(simulando PC sin placa de video\): 85 ms mediana.*en CPU, manos sin dato/);
+    expect(run(40).summary(7, "CPU", true).verdict).toBe("ok");
+  });
 });

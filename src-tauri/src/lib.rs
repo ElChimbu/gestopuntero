@@ -155,8 +155,11 @@ fn append_log(state: &AppState, line: &str) {
         if std::fs::metadata(&path).map(|m| m.len() > LOG_MAX_BYTES).unwrap_or(false) {
             let _ = std::fs::rename(&path, path.with_extension("1.log"));
         }
+        // La línea se arma entera y se escribe de una sola vez: con `writeln!` directo al archivo
+        // salía en varios pedazos y dos hilos que escribían a la vez las entreveraban.
+        let text = format!("[{} | +{:.1}s] {}\n", now_unix(), state.started.elapsed().as_secs_f64(), line);
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "[{} | +{:.1}s] {}", now_unix(), state.started.elapsed().as_secs_f64(), line);
+            let _ = f.write_all(text.as_bytes());
         }
     }
 }

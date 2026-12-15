@@ -2,6 +2,10 @@
 // cabeza) entra en el presupuesto de esta PC. Durante la prueba el worker corre SOLO el modelo de
 // caras, como lo haría el modo cara (no se suma al de manos). Acá están las cuentas (puras, con
 // pruebas); el modelo lo corre `faceRunner.ts` dentro del worker. No envía nada a Windows.
+//
+// «Simular PC sin placa de video»: el modelo de caras corre en la CPU aunque haya placa, como en la
+// PC objetivo (2 núcleos, sin GPU). Ahí no se compara con las manos (que corren en la placa): vale
+// solo el presupuesto de 13 cuadros por segundo.
 
 import { EXPR_KEYS, type FaceExpr, type FaceReading } from "../engine/faceExpr";
 
@@ -29,8 +33,12 @@ export interface FaceProbeSummary {
   /** giro e inclinación de la cabeza: el rango recorrido, en grados */
   yawRange: [number, number] | null;
   pitchRange: [number, number] | null;
-  /** tiempo de las manos antes de la prueba (ms), para comparar */
+  /** tiempo de las manos antes de la prueba (ms), para comparar (null al simular sin placa) */
   handMs: number | null;
+  /** dónde corrió el modelo de caras */
+  delegate: "GPU" | "CPU" | null;
+  /** se forzó la CPU para simular una PC sin placa de video */
+  simulated: boolean;
   verdict: ProbeVerdict;
 }
 
@@ -91,7 +99,9 @@ export class FaceProbeStats {
     if (reading.pitch !== null) this.pitch = widen(this.pitch, reading.pitch);
   }
 
-  summary(handMs: number | null): FaceProbeSummary {
+  summary(handMs: number | null, delegate: "GPU" | "CPU" | null = null, simulated = false): FaceProbeSummary {
+    // al simular sin placa, las manos (en la placa) no son una referencia justa
+    if (simulated) handMs = null;
     const sorted = [...this.ms].sort((a, b) => a - b);
     const medianMs = round1(quantile(sorted, 0.5));
     const span = this.first !== null && this.last !== null ? (this.last - this.first) / 1000 : 0;
@@ -108,6 +118,8 @@ export class FaceProbeStats {
       yawRange: this.yaw && [Math.round(this.yaw[0]), Math.round(this.yaw[1])],
       pitchRange: this.pitch && [Math.round(this.pitch[0]), Math.round(this.pitch[1])],
       handMs: handMs && handMs > 0 ? round1(handMs) : null,
+      delegate,
+      simulated,
       verdict: probeVerdict(medianMs, fps, handMs),
     };
   }
@@ -118,8 +130,8 @@ export function probeLogLine(r: FaceProbeSummary): string {
   const p = r.peak;
   const range = (x: [number, number] | null) => (x ? `${x[0]}..${x[1]}°` : "sin dato");
   return (
-    `prueba del modo cara: ${r.medianMs} ms mediana, ${r.p90Ms} ms p90, ${r.fps} fps, cara en ${r.facePct} % de ${r.frames} cuadros` +
-    `, manos ${r.handMs ?? "sin dato"} ms, veredicto ${r.verdict}; máximos: cejas ${p.brows}, boca ${p.jawOpen}, sonrisa ${p.smile}` +
+    `prueba del modo cara${r.simulated ? " (simulando PC sin placa de video)" : ""}: ${r.medianMs} ms mediana, ${r.p90Ms} ms p90, ${r.fps} fps, cara en ${r.facePct} % de ${r.frames} cuadros` +
+    `, en ${r.delegate ?? "?"}, manos ${r.handMs ?? "sin dato"} ms, veredicto ${r.verdict}; máximos: cejas ${p.brows}, boca ${p.jawOpen}, sonrisa ${p.smile}` +
     `, beso ${p.pucker}, ojos ${p.blinkL}/${p.blinkR}; giro ${range(r.yawRange)}, inclinación ${range(r.pitchRange)}`
   );
 }

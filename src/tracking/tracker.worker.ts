@@ -232,10 +232,10 @@ function probeFrame(frame: VideoFrame | ImageBitmap) {
     const now = performance.now();
     if (faceRunner.loadError) {
       faceProbeOn = false;
-      post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: faceRunner.loadError });
+      post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: faceRunner.loadError, delegate: null });
     } else if (now - lastProbeWait > 500) {
       lastProbeWait = now;
-      post({ type: "faceProbe", phase: "loading", ms: null, reading: null, error: null });
+      post({ type: "faceProbe", phase: "loading", ms: null, reading: null, error: null, delegate: null });
     }
     return;
   }
@@ -246,11 +246,11 @@ function probeFrame(frame: VideoFrame | ImageBitmap) {
     const r = faceRunner.detect(frame, t);
     if (!r) return;
     framesDone++;
-    post({ type: "faceProbe", phase: "running", ms: r.ms, reading: r.reading, error: null });
+    post({ type: "faceProbe", phase: "running", ms: r.ms, reading: r.reading, error: null, delegate: faceRunner.delegate });
   } catch (e) {
     faceProbeOn = false;
     faceRunner.close();
-    post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: `El modelo de caras falló: ${String(e)}` });
+    post({ type: "faceProbe", phase: "error", ms: null, reading: null, error: `El modelo de caras falló: ${String(e)}`, delegate: null });
   }
 }
 
@@ -659,7 +659,8 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         twoHands.reset();
         timeOut.reset();
         lastProbeWait = 0;
-        faceRunner.ensure(fileset, faceModelUrl, currentDelegate, ensureModuleFactory);
+        // simular la PC objetivo: el modelo de caras en la CPU aunque haya placa de video
+        faceRunner.ensure(fileset, faceModelUrl, msg.cpu ? "CPU" : currentDelegate, ensureModuleFactory);
       } else {
         faceRunner.close();
         doze.wake(performance.now());
