@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { FaceExpr } from "../../engine/faceExpr";
+import { ZERO_EXPR, type FaceExpr } from "../../engine/faceExpr";
 import { DEFAULT_FACE_THRESHOLDS } from "../../engine/faceEngine";
 import { FACE_CALIB_STEPS, FaceCalibration, LEAD_MS, thresholdsFrom, type FaceCalibStepId } from "../faceCalibration";
 
-const N: FaceExpr = { brows: 0.05, jawOpen: 0.05, smile: 0.05, pucker: 0.05, blinkL: 0.1, blinkR: 0.1 };
+const N: FaceExpr = { ...ZERO_EXPR, brows: 0.05, jawOpen: 0.05, smile: 0.05, pucker: 0.05, blinkL: 0.1, blinkR: 0.1 };
 const rep = (e: Partial<FaceExpr>, n = 30): FaceExpr[] => Array.from({ length: n }, () => ({ ...N, ...e }));
 
 describe("calibración de expresiones", () => {

@@ -1261,3 +1261,11 @@ input.text {
   width: 2px;
   background: var(--warn);
 }
+
+.probe-list {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

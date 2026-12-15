@@ -3,7 +3,7 @@
 // usarlo. Nada de imagen sale de acá: solo las expresiones, los ángulos y el puntero de la cabeza.
 
 import { FaceLandmarker } from "@mediapipe/tasks-vision";
-import { exprFromBlendshapes, facePointer, headAngles, type FaceReading } from "../engine/faceExpr";
+import { exprFromBlendshapes, facePointer, headAngles, headRoll, type FaceReading } from "../engine/faceExpr";
 
 type Fileset = Parameters<typeof FaceLandmarker.createFromOptions>[0];
 type Frame = VideoFrame | ImageBitmap;
@@ -73,6 +73,7 @@ export class FaceRunner {
         expr: exprFromBlendshapes(cats),
         yaw: angles?.yaw ?? null,
         pitch: angles?.pitch ?? null,
+        roll: headRoll(res.faceLandmarks[0], aspect),
         pointer: facePointer(res.faceLandmarks[0], aspect),
       },
       ms,

@@ -45,10 +45,15 @@ export function FaceProbePanel({ s }: { s: PipelineState }) {
       {p.phase === "warmup" && <p>Preparando el modelo (los primeros cuadros no cuentan)…</p>}
       {(p.phase === "warmup" || p.phase === "measuring") && (
         <>
-          <p>
-            Mirá a la cámara y probá cada gesto: levantá las cejas, abrí la boca, sonreí, fruncí los labios como un
-            beso, cerrá un ojo y después el otro, y girá la cabeza a los costados y arriba y abajo.
-          </p>
+          <p>Mirá a la cámara y hacé cada gesto un par de segundos, relajando la cara entre uno y otro:</p>
+          <ol className="probe-list">
+            <li>Levantá las cejas, abrí la boca, sonreí y fruncí los labios como un beso.</li>
+            <li>Guiñá el ojo izquierdo y después el derecho; cerrá los dos.</li>
+            <li>Inflá los cachetes.</li>
+            <li>Torcé la boca hacia tu izquierda y después hacia tu derecha (fijate qué barra sube con cada lado).</li>
+            <li>Fruncí la nariz; fruncí el ceño (cejas abajo, como enojado).</li>
+            <li>Girá la cabeza a los costados, arriba y abajo, e inclinala hacia cada hombro.</li>
+          </ol>
           <div className="practice-bar" aria-label="Avance de la medición">
             <div style={{ width: `${Math.round(p.progress * 100)}%` }} />
           </div>
@@ -59,7 +64,8 @@ export function FaceProbePanel({ s }: { s: PipelineState }) {
               ))}
               <p className="muted small">
                 Cabeza: giro {p.live.yaw === null ? "—" : `${Math.round(p.live.yaw)}°`}, inclinación{" "}
-                {p.live.pitch === null ? "—" : `${Math.round(p.live.pitch)}°`}
+                {p.live.pitch === null ? "—" : `${Math.round(p.live.pitch)}°`}, hacia los hombros{" "}
+                {p.live.roll == null ? "—" : `${Math.round(p.live.roll)}°`}
                 {p.lastMs !== null && ` · ${p.lastMs} ms este cuadro`}
               </p>
             </div>
@@ -107,7 +113,8 @@ export function FaceProbePanel({ s }: { s: PipelineState }) {
           </div>
           <p className="muted small">
             Cabeza: giro de {r.yawRange ? `${r.yawRange[0]}° a ${r.yawRange[1]}°` : "—"}, inclinación de{" "}
-            {r.pitchRange ? `${r.pitchRange[0]}° a ${r.pitchRange[1]}°` : "—"}.
+            {r.pitchRange ? `${r.pitchRange[0]}° a ${r.pitchRange[1]}°` : "—"}, hacia los hombros de{" "}
+            {r.rollRange ? `${r.rollRange[0]}° a ${r.rollRange[1]}°` : "—"} (positivo = hombro derecho).
           </p>
           <p className="muted small">El resultado quedó en el registro de diagnóstico (solo números, sin imagen).</p>
         </div>

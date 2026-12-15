@@ -15,6 +15,18 @@ export interface FaceExpr {
   /** ojo izquierdo y derecho cerrados (de la persona) */
   blinkL: number;
   blinkR: number;
+  /** guiño: un ojo cerrado y el otro abierto (cuánto más cerrado está uno que el otro) */
+  winkL: number;
+  winkR: number;
+  /** cachetes inflados */
+  cheekPuff: number;
+  /** boca torcida hacia un costado («Left/Right» de MediaPipe; el lado real se confirma con las muestras) */
+  mouthL: number;
+  mouthR: number;
+  /** nariz fruncida (los dos lados) */
+  sneer: number;
+  /** ceño fruncido (cejas abajo) */
+  frown: number;
 }
 
 export interface FaceReading {
@@ -22,6 +34,8 @@ export interface FaceReading {
   /** giro de la cabeza a los costados y arriba/abajo, en grados (null sin matriz) */
   yaw: number | null;
   pitch: number | null;
+  /** cabeza inclinada hacia un hombro, en grados: positivo hacia tu hombro derecho (ver `headRoll`) */
+  roll?: number | null;
   /**
    * puntero de la cabeza (ver `facePointer`): crece hacia tu derecha y hacia abajo, como el índice
    * en la imagen espejada. null si no se pudo calcular.
@@ -69,7 +83,54 @@ export function facePointer(lm: ArrayLike<FacePoint3>, aspect: number): { x: num
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
-export const EXPR_KEYS = ["brows", "jawOpen", "smile", "pucker", "blinkL", "blinkR"] as const satisfies readonly (keyof FaceExpr)[];
+/**
+ * Cabeza inclinada hacia un hombro (en grados), por la línea entre los ojos en la imagen: positivo
+ * hacia TU hombro derecho (tu ojo derecho baja). Girar la cabeza a los costados o subirla casi no lo
+ * cambia, así que se puede usar como gesto sin pelearse con el puntero.
+ */
+export function headRoll(lm: ArrayLike<FacePoint3>, aspect: number): number | null {
+  if (lm.length <= EYE_L) return null;
+  const rx = lm[EYE_R].x * aspect;
+  const lx = lm[EYE_L].x * aspect;
+  const dx = lx - rx;
+  const dy = lm[EYE_R].y - lm[EYE_L].y;
+  if (!(Math.hypot(dx, dy) > 1e-4)) return null;
+  const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return Number.isFinite(deg) ? deg : null;
+}
+
+export const EXPR_KEYS = [
+  "brows",
+  "jawOpen",
+  "smile",
+  "pucker",
+  "blinkL",
+  "blinkR",
+  "winkL",
+  "winkR",
+  "cheekPuff",
+  "mouthL",
+  "mouthR",
+  "sneer",
+  "frown",
+] as const satisfies readonly (keyof FaceExpr)[];
+
+/** expresión neutra (todo en 0), para armar lecturas */
+export const ZERO_EXPR: FaceExpr = {
+  brows: 0,
+  jawOpen: 0,
+  smile: 0,
+  pucker: 0,
+  blinkL: 0,
+  blinkR: 0,
+  winkL: 0,
+  winkR: 0,
+  cheekPuff: 0,
+  mouthL: 0,
+  mouthR: 0,
+  sneer: 0,
+  frown: 0,
+};
 
 export const EXPR_LABEL: Record<keyof FaceExpr, string> = {
   brows: "Cejas arriba",
@@ -78,6 +139,13 @@ export const EXPR_LABEL: Record<keyof FaceExpr, string> = {
   pucker: "Beso",
   blinkL: "Ojo izquierdo cerrado",
   blinkR: "Ojo derecho cerrado",
+  winkL: "Guiño izquierdo",
+  winkR: "Guiño derecho",
+  cheekPuff: "Cachetes inflados",
+  mouthL: "Boca de costado (L)",
+  mouthR: "Boca de costado (R)",
+  sneer: "Nariz fruncida",
+  frown: "Ceño fruncido",
 };
 
 export interface Category {
@@ -99,6 +167,13 @@ export function exprFromBlendshapes(cats: readonly Category[]): FaceExpr {
   let pucker = 0;
   let blinkL = 0;
   let blinkR = 0;
+  let puff = 0;
+  let mouthL = 0;
+  let mouthR = 0;
+  let sneerL = 0;
+  let sneerR = 0;
+  let downL = 0;
+  let downR = 0;
   for (const c of cats) {
     switch (c.categoryName) {
       case "browInnerUp":
@@ -128,6 +203,27 @@ export function exprFromBlendshapes(cats: readonly Category[]): FaceExpr {
       case "eyeBlinkRight":
         blinkR = c.score;
         break;
+      case "cheekPuff":
+        puff = c.score;
+        break;
+      case "mouthLeft":
+        mouthL = c.score;
+        break;
+      case "mouthRight":
+        mouthR = c.score;
+        break;
+      case "noseSneerLeft":
+        sneerL = c.score;
+        break;
+      case "noseSneerRight":
+        sneerR = c.score;
+        break;
+      case "browDownLeft":
+        downL = c.score;
+        break;
+      case "browDownRight":
+        downR = c.score;
+        break;
     }
   }
   return {
@@ -138,6 +234,13 @@ export function exprFromBlendshapes(cats: readonly Category[]): FaceExpr {
     pucker: clamp01(pucker),
     blinkL: clamp01(blinkL),
     blinkR: clamp01(blinkR),
+    winkL: clamp01(blinkL - blinkR),
+    winkR: clamp01(blinkR - blinkL),
+    cheekPuff: clamp01(puff),
+    mouthL: clamp01(mouthL),
+    mouthR: clamp01(mouthR),
+    sneer: clamp01((sneerL + sneerR) / 2),
+    frown: clamp01((downL + downR) / 2),
   };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { facePointer, type FaceExpr, type FacePoint3, type FaceReading } from "../faceExpr";
+import { ZERO_EXPR, facePointer, type FaceExpr, type FacePoint3, type FaceReading } from "../faceExpr";
 import { DEFAULT_FACE_RECT, EYES_HOLD_MS, EyesToggle, FaceEngine, HOLD_MS, LOST_MS } from "../faceEngine";
 import type { Action } from "../types";
 
@@ -38,7 +38,7 @@ function face(yaw = 0, pitch = 0, shift = { x: 0, y: 0 }, scale = 0.12): FacePoi
 }
 
 const ASPECT = 4 / 3;
-const NEUTRAL: FaceExpr = { brows: 0.05, jawOpen: 0.05, smile: 0.05, pucker: 0.05, blinkL: 0.05, blinkR: 0.05 };
+const NEUTRAL: FaceExpr = { ...ZERO_EXPR, brows: 0.05, jawOpen: 0.05, smile: 0.05, pucker: 0.05, blinkL: 0.05, blinkR: 0.05 };
 
 describe("puntero de la cabeza", () => {
   it("crece al girar a tu derecha y al bajar la cabeza", () => {

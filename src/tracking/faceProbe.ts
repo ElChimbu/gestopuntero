@@ -7,12 +7,12 @@
 // PC objetivo (2 núcleos, sin GPU). Ahí no se compara con las manos (que corren en la placa): vale
 // solo el presupuesto de 13 cuadros por segundo.
 
-import { EXPR_KEYS, type FaceExpr, type FaceReading } from "../engine/faceExpr";
+import { EXPR_KEYS, ZERO_EXPR, type FaceExpr, type FaceReading } from "../engine/faceExpr";
 
 /** los primeros cuadros son más lentos (el modelo se prepara): no cuentan */
 export const PROBE_WARMUP_MS = 1500;
-/** cuánto dura la medición (después del calentamiento) */
-export const PROBE_MEASURE_MS = 10_000;
+/** cuánto dura la medición (después del calentamiento): da para probar cada gesto */
+export const PROBE_MEASURE_MS = 25_000;
 /** lo que se necesita para el modo cara: unos 13 cuadros por segundo, como las manos */
 export const TARGET_FPS = 13;
 
@@ -33,6 +33,8 @@ export interface FaceProbeSummary {
   /** giro e inclinación de la cabeza: el rango recorrido, en grados */
   yawRange: [number, number] | null;
   pitchRange: [number, number] | null;
+  /** cabeza inclinada hacia los hombros: el rango recorrido, en grados */
+  rollRange: [number, number] | null;
   /** tiempo de las manos antes de la prueba (ms), para comparar (null al simular sin placa) */
   handMs: number | null;
   /** dónde corrió el modelo de caras */
@@ -65,9 +67,10 @@ export class FaceProbeStats {
   private frames = 0;
   private first: number | null = null;
   private last: number | null = null;
-  private peak: FaceExpr = { brows: 0, jawOpen: 0, smile: 0, pucker: 0, blinkL: 0, blinkR: 0 };
+  private peak: FaceExpr = { ...ZERO_EXPR };
   private yaw: [number, number] | null = null;
   private pitch: [number, number] | null = null;
+  private roll: [number, number] | null = null;
 
   /** @param startAt primer cuadro de la prueba (el calentamiento se cuenta desde acá) */
   constructor(private readonly startAt: number) {}
@@ -97,6 +100,7 @@ export class FaceProbeStats {
     for (const k of EXPR_KEYS) this.peak[k] = Math.max(this.peak[k], reading.expr[k]);
     if (reading.yaw !== null) this.yaw = widen(this.yaw, reading.yaw);
     if (reading.pitch !== null) this.pitch = widen(this.pitch, reading.pitch);
+    if (reading.roll != null) this.roll = widen(this.roll, reading.roll);
   }
 
   summary(handMs: number | null, delegate: "GPU" | "CPU" | null = null, simulated = false): FaceProbeSummary {
@@ -117,6 +121,7 @@ export class FaceProbeStats {
       peak,
       yawRange: this.yaw && [Math.round(this.yaw[0]), Math.round(this.yaw[1])],
       pitchRange: this.pitch && [Math.round(this.pitch[0]), Math.round(this.pitch[1])],
+      rollRange: this.roll && [Math.round(this.roll[0]), Math.round(this.roll[1])],
       handMs: handMs && handMs > 0 ? round1(handMs) : null,
       delegate,
       simulated,
@@ -132,7 +137,9 @@ export function probeLogLine(r: FaceProbeSummary): string {
   return (
     `prueba del modo cara${r.simulated ? " (simulando PC sin placa de video)" : ""}: ${r.medianMs} ms mediana, ${r.p90Ms} ms p90, ${r.fps} fps, cara en ${r.facePct} % de ${r.frames} cuadros` +
     `, en ${r.delegate ?? "?"}, manos ${r.handMs ?? "sin dato"} ms, veredicto ${r.verdict}; máximos: cejas ${p.brows}, boca ${p.jawOpen}, sonrisa ${p.smile}` +
-    `, beso ${p.pucker}, ojos ${p.blinkL}/${p.blinkR}; giro ${range(r.yawRange)}, inclinación ${range(r.pitchRange)}`
+    `, beso ${p.pucker}, ojos ${p.blinkL}/${p.blinkR}, guiños ${p.winkL}/${p.winkR}, cachetes ${p.cheekPuff}` +
+    `, boca de costado ${p.mouthL}/${p.mouthR}, nariz ${p.sneer}, ceño ${p.frown}` +
+    `; giro ${range(r.yawRange)}, inclinación ${range(r.pitchRange)}, hacia los hombros ${range(r.rollRange)}`
   );
 }
 

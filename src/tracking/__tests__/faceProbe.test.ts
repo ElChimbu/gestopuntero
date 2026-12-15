@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exprFromBlendshapes, headAngles, type FaceReading } from "../../engine/faceExpr";
+import { ZERO_EXPR, exprFromBlendshapes, headAngles, headRoll, type FaceReading } from "../../engine/faceExpr";
 import { FaceProbeStats, PROBE_MEASURE_MS, PROBE_WARMUP_MS, probeLogLine, probeVerdict } from "../faceProbe";
 
 /** matriz 4×4 por columnas con giro (y) e inclinación (x), en grados: R = Ry·Rx */
@@ -20,7 +20,7 @@ function matrix(yawDeg: number, pitchDeg: number): number[] {
 }
 
 const reading = (over: Partial<FaceReading["expr"]> = {}, yaw: number | null = 0, pitch: number | null = 0): FaceReading => ({
-  expr: { brows: 0, jawOpen: 0, smile: 0, pucker: 0, blinkL: 0, blinkR: 0, ...over },
+  expr: { ...ZERO_EXPR, ...over },
   yaw,
   pitch,
 });
@@ -49,6 +49,46 @@ describe("lectura de la cara", () => {
     expect(Object.values(exprFromBlendshapes([])).every((v) => v === 0)).toBe(true);
   });
 
+  it("expresiones para el espejo de los gestos de manos: guiño, cachetes, boca de costado, nariz y ceño", () => {
+    const e = exprFromBlendshapes([
+      { categoryName: "eyeBlinkLeft", score: 0.85 },
+      { categoryName: "eyeBlinkRight", score: 0.15 },
+      { categoryName: "cheekPuff", score: 0.6 },
+      { categoryName: "mouthLeft", score: 0.4 },
+      { categoryName: "mouthRight", score: 0.05 },
+      { categoryName: "noseSneerLeft", score: 0.5 },
+      { categoryName: "noseSneerRight", score: 0.3 },
+      { categoryName: "browDownLeft", score: 0.7 },
+      { categoryName: "browDownRight", score: 0.5 },
+    ]);
+    // guiño = cuánto más cerrado está un ojo que el otro: cerrar los dos no es guiño
+    expect(e.winkL).toBeCloseTo(0.7);
+    expect(e.winkR).toBe(0);
+    expect(exprFromBlendshapes([
+      { categoryName: "eyeBlinkLeft", score: 0.9 },
+      { categoryName: "eyeBlinkRight", score: 0.85 },
+    ]).winkL).toBeLessThan(0.1);
+    expect(e.cheekPuff).toBe(0.6);
+    expect(e.mouthL).toBe(0.4);
+    expect(e.mouthR).toBe(0.05);
+    expect(e.sneer).toBeCloseTo(0.4);
+    expect(e.frown).toBeCloseTo(0.6);
+  });
+
+  it("inclinar la cabeza hacia tu hombro derecho da positivo, hacia el izquierdo negativo", () => {
+    // tu ojo derecho (33) a la izquierda de la imagen, el izquierdo (263) a la derecha
+    const eyes = (ry: number, ly: number) => {
+      const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+      lm[33] = { x: 0.45, y: ry, z: 0 };
+      lm[263] = { x: 0.55, y: ly, z: 0 };
+      return lm;
+    };
+    expect(headRoll(eyes(0.5, 0.5), 4 / 3)).toBeCloseTo(0, 5);
+    expect(headRoll(eyes(0.53, 0.47), 4 / 3)!).toBeGreaterThan(20); // tu ojo derecho bajó
+    expect(headRoll(eyes(0.47, 0.53), 4 / 3)!).toBeLessThan(-20);
+    expect(headRoll(eyes(0.5, 0.5).slice(0, 100), 4 / 3)).toBeNull();
+  });
+
   it("saca giro e inclinación de la matriz de la cabeza", () => {
     const a = headAngles(matrix(20, -10))!;
     expect(a.yaw).toBeCloseTo(20, 1);
@@ -60,7 +100,7 @@ describe("lectura de la cara", () => {
 });
 
 describe("prueba del modo cara", () => {
-  it("descarta el calentamiento, mide 10 s y resume", () => {
+  it("descarta el calentamiento, mide el tiempo de la prueba y resume", () => {
     const s = new FaceProbeStats(0);
     // calentamiento: lento y no cuenta
     for (let t = 0; t < PROBE_WARMUP_MS; t += 70) s.add(t, 300, reading());
@@ -68,13 +108,14 @@ describe("prueba del modo cara", () => {
     expect(s.progress(PROBE_WARMUP_MS - 1)).toBe(0);
     let i = 0;
     for (let t = PROBE_WARMUP_MS; t <= PROBE_WARMUP_MS + PROBE_MEASURE_MS + 500; t += 70, i++) {
-      // 1 de cada 10 cuadros sin cara; las cejas suben una vez
-      s.add(t, i % 10 === 0 ? 90 : 50, i % 10 === 9 ? null : reading({ brows: i === 40 ? 0.8 : 0.1 }, (i % 20) - 10, 5));
+      // 1 de cada 10 cuadros sin cara y 1 de cada 8 lento; las cejas suben una vez
+      s.add(t, i % 8 === 0 ? 90 : 50, i % 10 === 9 ? null : reading({ brows: i === 40 ? 0.8 : 0.1 }, (i % 20) - 10, 5));
     }
     expect(s.done(PROBE_WARMUP_MS + PROBE_MEASURE_MS)).toBe(true);
     const r = s.summary(60);
-    expect(r.frames).toBeGreaterThan(130);
-    expect(r.frames).toBeLessThan(150);
+    const expected = PROBE_MEASURE_MS / 70;
+    expect(r.frames).toBeGreaterThan(expected - 5);
+    expect(r.frames).toBeLessThan(expected + 5);
     expect(r.medianMs).toBe(50);
     expect(r.p90Ms).toBe(90);
     expect(r.fps).toBeCloseTo(1000 / 70, 0);
