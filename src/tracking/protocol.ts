@@ -2,6 +2,7 @@ import type { CustomGesture } from "../engine/customPose";
 import type { FaceReading } from "../engine/faceExpr";
 import type { FaceEngineConfig, FaceGesture } from "../engine/faceEngine";
 import type { InputMode } from "./settings";
+import type { KeyPose } from "../engine/gestureKey";
 import type {
   Action,
   CalibrationRect,
@@ -82,6 +83,8 @@ export type ToWorker =
    * `cpu`: en la CPU aunque haya placa de video (simula la PC objetivo).
    */
   | { type: "faceProbe"; on: boolean; cpu?: boolean }
+  /** llave de gestos: mirar las manos e informar la postura de cada cuadro */
+  | { type: "keyEntry"; on: boolean }
   | { type: "stream"; readable: ReadableStream<VideoFrame> }
   | { type: "track"; track: MediaStreamTrack }
   | { type: "bitmap"; bitmap: ImageBitmap }
@@ -137,6 +140,8 @@ export interface FrameResult {
   rawOthers: RawHand[] | null;
   /** modo cara (null en modo manos); `handVisible` dice si se ve la cara */
   face: FaceFrameInfo | null;
+  /** llave de gestos: postura de la mano en este cuadro (solo mientras se pide o se crea la llave) */
+  keyPose?: KeyPose | null;
 }
 
 export interface HandMetrics {

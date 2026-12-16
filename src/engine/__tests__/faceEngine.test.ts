@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ZERO_EXPR, facePointer, type FaceExpr, type FacePoint3, type FaceReading } from "../faceExpr";
-import { DEFAULT_FACE_RECT, EYES_HOLD_MS, EyesToggle, FaceEngine, HOLD_MS, LOST_MS } from "../faceEngine";
+import { DEFAULT_FACE_RECT, EYES_HOLD_MS, EyesToggle, FaceEngine, HOLD_MS, LOST_MS, RISE_MAX_MS } from "../faceEngine";
 import type { Action } from "../types";
 
 // ── cara sintética: puntos 3D con la cara de frente, girados y proyectados como la cámara ──
@@ -216,6 +216,39 @@ describe("motor del modo cara", () => {
     // relajar termina el scroll y el cursor vuelve a seguir la cabeza
     r.go(3, { pucker: 0.1 }, 0, 0);
     expect(count(r.go(10, {}, 10), "move")).toBeGreaterThan(0);
+  });
+
+  it("una expresión que se queda a medio camino (cara en reposo) congela el cursor solo un momento", () => {
+    const r = new Run();
+    r.go(10);
+    // cejas en reposo apenas arriba del umbral de suelta (0,22), sin llegar al gesto (0,4)
+    const early = r.go(Math.floor(RISE_MAX_MS / 66) - 1, { brows: 0.3 }, 10);
+    expect(count(early, "move")).toBe(0);
+    const later = r.go(10, { brows: 0.3 }, 12);
+    expect(count(later, "move")).toBeGreaterThan(0);
+    expect(r.log.some((a) => a.type === "rightClick")).toBe(false);
+  });
+
+  it("hablando el cursor sigue a la cabeza", () => {
+    const r = new Run();
+    r.go(10);
+    const moves: Action[] = [];
+    for (let k = 0; k < 8; k++) {
+      moves.push(...r.go(2, { jawOpen: 0.4 }, k + 1));
+      moves.push(...r.go(2, { jawOpen: 0.1 }, k + 1.5));
+    }
+    // después de los dos primeros movimientos de boca ya cuenta como hablar: la boca no congela
+    expect(count(moves.slice(-20), "move")).toBeGreaterThan(4);
+  });
+
+  it("después de un clic, sostener la sonrisa no hace otro clic pero el cursor vuelve a moverse", () => {
+    const r = new Run();
+    r.go(10);
+    r.go(Math.ceil(HOLD_MS.click / 66) + 1, { smile: 0.9 });
+    expect(count(r.log, "leftDown")).toBe(1);
+    const held = r.go(30, { smile: 0.9 }, 10);
+    expect(count(held, "move")).toBeGreaterThan(0);
+    expect(count(r.log, "leftDown")).toBe(1);
   });
 
   it("en pausa no hay acciones", () => {

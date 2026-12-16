@@ -59,6 +59,11 @@ export interface Diagnostics {
 
 export interface ControlStateEvent {
   enabled: boolean;
+  source: "ui" | "tray" | "hotkey" | "llave";
+}
+
+/** se pidió activar el control y hace falta la llave de gestos (unlock_control activa) */
+export interface UnlockRequestEvent {
   source: "ui" | "tray" | "hotkey";
 }
 
@@ -106,6 +111,9 @@ async function tauriListen<T>(event: string, cb: (payload: T) => void): Promise<
 const mockBus = new EventTarget();
 const mock = {
   enabled: false,
+  /** llave de gestos: como en Rust (control_lock.rs) */
+  lockConfigured: false,
+  locked: false,
   hotkey: {
     id: "ctrl_alt_g",
     label: "Ctrl + Alt + G",
@@ -160,13 +168,51 @@ export const native = {
 
   setControlEnabled(enabled: boolean): Promise<AppSnapshot> {
     if (!isTauri) {
+      if (enabled && mock.lockConfigured && mock.locked) {
+        if (!mock.enabled)
+          mockBus.dispatchEvent(new CustomEvent<UnlockRequestEvent>("unlock-request", { detail: { source: "ui" } }));
+        return Promise.resolve(mockSnapshot());
+      }
       mock.enabled = enabled;
+      if (!enabled && mock.lockConfigured) mock.locked = true;
       mockBus.dispatchEvent(
         new CustomEvent<ControlStateEvent>("control-state", { detail: { enabled, source: "ui" } }),
       );
       return Promise.resolve(mockSnapshot());
     }
     return tauriInvoke("set_control_enabled", { enabled });
+  },
+
+  /** Avisa a Rust si hay llave de gestos: con llave, reactivar el control la pide. */
+  setLockConfigured(configured: boolean): Promise<void> {
+    if (!isTauri) {
+      mock.lockConfigured = configured;
+      mock.locked = configured && !mock.enabled;
+      return Promise.resolve();
+    }
+    return tauriInvoke("set_lock_configured", { configured });
+  },
+
+  /** La llave o el PIN se comprobaron: activa el control. */
+  unlockControl(): Promise<AppSnapshot> {
+    if (!isTauri) {
+      mock.locked = false;
+      mock.enabled = true;
+      mockBus.dispatchEvent(
+        new CustomEvent<ControlStateEvent>("control-state", { detail: { enabled: true, source: "llave" } }),
+      );
+      return Promise.resolve(mockSnapshot());
+    }
+    return tauriInvoke("unlock_control");
+  },
+
+  onUnlockRequest(cb: (e: UnlockRequestEvent) => void): Promise<Unlisten> {
+    if (!isTauri) {
+      const h = (e: Event) => cb((e as CustomEvent<UnlockRequestEvent>).detail);
+      mockBus.addEventListener("unlock-request", h);
+      return Promise.resolve(() => mockBus.removeEventListener("unlock-request", h));
+    }
+    return tauriListen<UnlockRequestEvent>("unlock-request", cb);
   },
 
   getAppState(): Promise<AppSnapshot> {

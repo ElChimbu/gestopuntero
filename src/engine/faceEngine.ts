@@ -88,6 +88,11 @@ const TALK_LEVEL = 0.22;
 const TALK_WINDOW_MS = 1500;
 const TALK_EDGES = 2;
 const TALK_HOLD_MS = 900;
+/**
+ * una expresión a medio camino congela el cursor como mucho esto: si no llega al gesto, era la cara
+ * en reposo (o un gesto a medias) y el cursor vuelve a seguir la cabeza
+ */
+export const RISE_MAX_MS = 700;
 
 const GESTURE_EXPR: Record<FaceGesture, keyof FaceExpr> = {
   click: "smile",
@@ -118,7 +123,7 @@ type Phase =
   | { kind: "dragging" }
   | { kind: "scrolling"; refY: number; acc: number; lastT: number }
   /** después de un clic: esperar a que la expresión baje antes del siguiente */
-  | { kind: "rearm"; gesture: FaceGesture };
+  | { kind: "rearm"; gesture: FaceGesture; at: number };
 
 export class FaceEngine {
   private cfg: FaceEngineConfig = { ...DEFAULT_FACE_CONFIG };
@@ -132,6 +137,8 @@ export class FaceEngine {
   private jawUp = false;
   private talkEdges: number[] = [];
   private talkingUntil = -Infinity;
+  /** desde cuándo hay una expresión a medio camino (null = ninguna) */
+  private risingSince: number | null = null;
 
   constructor(cfg: Partial<FaceEngineConfig> = {}) {
     this.cfg = { ...DEFAULT_FACE_CONFIG, ...cfg };
@@ -222,7 +229,12 @@ export class FaceEngine {
     const mouth = (g: FaceGesture) => g === "drag" || g === "scroll";
     // Alguna expresión empezó a subir: el cursor se queda quieto (gesticular mueve la cara). Así el
     // clic cae en el último punto libre, el de antes del gesto.
-    const rising = PRIORITY.some((g) => allowed(g) && level(g) > thr(g).off);
+    // Hablando, la boca no congela (no puede ser arrastre ni scroll). Y si la expresión se queda a
+    // medio camino más de RISE_MAX_MS, no era un gesto: el cursor sigue.
+    const halfway = PRIORITY.some((g) => allowed(g) && level(g) > thr(g).off && !(mouth(g) && talking));
+    if (!halfway) this.risingSince = null;
+    else this.risingSince ??= t;
+    const rising = halfway && t - (this.risingSince ?? t) <= RISE_MAX_MS;
 
     let holding: FaceOutput["holding"] = null;
     let freeze = false;
@@ -248,10 +260,10 @@ export class FaceEngine {
         if (held >= HOLD_MS[g]) {
           if (g === "click") {
             actions.push({ type: "leftDown", x: ph.pos.x, y: ph.pos.y }, { type: "leftUp" });
-            this.phase = { kind: "rearm", gesture: g };
+            this.phase = { kind: "rearm", gesture: g, at: t };
           } else if (g === "right") {
             actions.push({ type: "rightClick", x: ph.pos.x, y: ph.pos.y });
-            this.phase = { kind: "rearm", gesture: g };
+            this.phase = { kind: "rearm", gesture: g, at: t };
           } else if (g === "drag") {
             actions.push({ type: "leftDown", x: ph.pos.x, y: ph.pos.y });
             this.buttonDown = true;
@@ -265,7 +277,9 @@ export class FaceEngine {
         }
       }
     } else if (ph.kind === "rearm") {
-      freeze = true;
+      // quieto un momento después del clic (soltar la sonrisa mueve la cara); si la expresión no
+      // baja, el cursor vuelve a seguir la cabeza igual, pero no hay otro clic hasta relajar
+      freeze = t - ph.at <= RISE_MAX_MS;
       if (level(ph.gesture) < thr(ph.gesture).off) {
         this.phase = { kind: "free" };
         freeze = rising;

@@ -12,6 +12,7 @@ import { PracticePanel } from "./PracticePanel";
 import { Tutorial } from "./Tutorial";
 import { FaceProbePanel } from "./FaceProbePanel";
 import { Slider, Toggle } from "./controls";
+import { KeyLockCard, KeySetupPanel, UnlockPanel } from "./KeyLock";
 import { FaceCalibPanel, FaceMain, FaceSide, ModeTabs } from "./FaceMode";
 import { CustomGesturesCard } from "./CustomGestures";
 
@@ -499,7 +500,11 @@ export function App() {
           </div>
           <Preview s={s} />
 
-          {s.practice ? (
+          {s.unlock ? (
+            <UnlockPanel s={s} />
+          ) : s.keySetup ? (
+            <KeySetupPanel s={s} />
+          ) : s.practice ? (
             <PracticePanel s={s} />
           ) : s.faceProbe ? (
             <FaceProbePanel s={s} />
@@ -966,6 +971,8 @@ export function App() {
           </>
           )}
 
+          <KeyLockCard s={s} />
+
           <section className="card">
             <h2>Pantallas</h2>
             <MonitorMap monitors={s.monitors} mode={st.monitorMode} />
@@ -1020,7 +1027,7 @@ export function App() {
               control activo; se cierra solo al salir del campo
             </Toggle>
             <Toggle k="miniCam" s={s}>
-              Mini-cámara flotante: el área calibrada y tu mano, aunque esta ventana esté minimizada o en la bandeja
+              Mini-cámara flotante: el área calibrada y tu mano (en el modo cara, la nariz), aunque esta ventana esté minimizada o en la bandeja
             </Toggle>
             {st.miniCam && (
               <Toggle k="miniCamHideInCapture" s={s}>

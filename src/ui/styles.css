@@ -1269,3 +1269,59 @@ input.text {
   flex-direction: column;
   gap: 2px;
 }
+
+/* ── llave de gestos ── */
+.key-dots {
+  display: flex;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.key-dot {
+  --p: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: conic-gradient(var(--accent) calc(var(--p) * 360deg), transparent 0);
+}
+
+.key-dot.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.key-poses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.key-pose {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 13px;
+}
+
+.key-pose.is-live {
+  border-color: var(--accent);
+  background: rgba(45, 212, 191, 0.12);
+}
+
+.key-pose-icon {
+  font-size: 18px;
+  min-width: 18px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.field.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

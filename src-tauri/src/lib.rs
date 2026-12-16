@@ -2,6 +2,7 @@
 //! con SendInput; controla la multimedia y la pantalla completa; gestiona bandeja, atajo global,
 //! monitores, indicador en pantalla y estado de pausa (fuente de verdad).
 
+mod control_lock;
 mod cursor_overlay;
 mod magnifier;
 mod foreground;
@@ -85,12 +86,21 @@ pub struct AppState {
     sys_rx: Mutex<Option<Receiver<SysMsg>>>,
     #[allow(dead_code)]
     physical: Arc<PhysicalActivity>,
+    /// llave de gestos: reactivar el control la pide
+    lock: control_lock::ControlLock,
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ControlState {
     enabled: bool,
+    source: &'static str,
+}
+
+/// Se pidió activar el control y hace falta la llave de gestos.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnlockRequest {
     source: &'static str,
 }
 
@@ -178,8 +188,25 @@ fn set_control(app: &AppHandle, on: bool, source: &'static str) {
     if state.quitting.load(Ordering::SeqCst) {
         return;
     }
+    match state.lock.gate(on) {
+        control_lock::Gate::Apply => {}
+        control_lock::Gate::NeedKey => {
+            // no se activa: la interfaz pide la llave (o el PIN) y después llama a unlock_control
+            if !state.enabled.load(Ordering::SeqCst) {
+                append_log(&state, &format!("activar ({source}): falta la llave de gestos"));
+                let _ = app.emit("unlock-request", UnlockRequest { source });
+                hud(app, "Mostrá tu llave de gestos para activar", "info");
+            }
+            return;
+        }
+        control_lock::Gate::NotReady => {
+            hud(app, "La app está iniciando: probá de nuevo en un momento", "info");
+            return;
+        }
+    }
     state.enabled.store(on, Ordering::SeqCst);
     state.executor.set_enabled(on);
+    state.lock.applied(on);
     if !on {
         // en pausa no queda la pantalla ampliada
         magnifier::close();
@@ -347,6 +374,20 @@ async fn execute_actions(actions: Vec<Action>, state: State<'_, AppState>) -> Re
 #[tauri::command]
 async fn set_control_enabled(enabled: bool, app: AppHandle) -> AppSnapshot {
     set_control(&app, enabled, "ui");
+    snapshot(&app)
+}
+
+/// La interfaz avisa si hay llave de gestos (al iniciar, al crearla y al quitarla).
+#[tauri::command]
+fn set_lock_configured(configured: bool, state: State<'_, AppState>) {
+    state.lock.set_configured(configured, state.enabled.load(Ordering::SeqCst));
+}
+
+/// La interfaz comprobó la llave o el PIN: activa el control.
+#[tauri::command]
+async fn unlock_control(app: AppHandle) -> AppSnapshot {
+    app.state::<AppState>().lock.unlock();
+    set_control(&app, true, "llave");
     snapshot(&app)
 }
 
@@ -740,6 +781,7 @@ pub fn run() {
         launched_minimized,
         sys_rx: Mutex::new(Some(sys_rx)),
         physical,
+        lock: control_lock::ControlLock::default(),
     };
 
     let app = tauri::Builder::default()
@@ -755,6 +797,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             execute_actions,
             set_control_enabled,
+            set_lock_configured,
+            unlock_control,
             get_app_state,
             get_monitors,
             set_hotkey,

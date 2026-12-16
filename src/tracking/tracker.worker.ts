@@ -16,6 +16,7 @@ import { WindowSwitcher } from "../engine/switcher";
 import { AdminFace } from "./adminFace";
 import { FaceRunner } from "./faceRunner";
 import { EyesToggle, FaceEngine } from "../engine/faceEngine";
+import { keyPoseOf } from "../engine/gestureKey";
 import type { InputMode } from "./settings";
 import type { RawHand } from "./recorder";
 import { TwoHandGestures, type TwoHandEvent } from "../engine/twoHands";
@@ -81,6 +82,17 @@ const faceEngine = new FaceEngine();
 const eyes = new EyesToggle();
 let facePause = true;
 let faceModelPosted = "";
+/**
+ * llave de gestos: mientras se pide (o se crea) se miran las manos aunque el control esté en
+ * pausa, la ventana oculta o el modo sea cara, y se informa la postura de cada cuadro
+ */
+let keyEntry = false;
+
+/** Postura de la llave de la mano que controla (o la primera a la vista). */
+function keyPoseNow(feats: HandFeatures[], ci: number) {
+  const f = feats[ci >= 0 ? ci : 0];
+  return f ? keyPoseOf(f) : null;
+}
 
 /** Avisa el estado del modelo de caras (solo cuando cambia). */
 function postFaceModel() {
@@ -122,7 +134,7 @@ function setInputMode(m: InputMode) {
  * cerrados ~2 s pausan o reactivan (como la «T»): por eso se mira también en pausa.
  */
 function faceFrame(frame: VideoFrame | ImageBitmap) {
-  idleNow = !enabled && !visible && !watchWhilePaused;
+  idleNow = !enabled && !visible && !watchWhilePaused && !keyEntry;
   if (idleNow) return;
   if (!doze.shouldProcess(performance.now())) return;
   measureLuma(frame);
@@ -164,6 +176,8 @@ function faceFrame(frame: VideoFrame | ImageBitmap) {
     pointer: reading?.pointer ?? null,
     handVisible: reading !== null,
     hands: reading ? 1 : 0,
+    // el anillo del halo se cierra mientras sostenés el gesto, como la pinza que se acerca
+    approach: out.holding?.progress ?? 0,
     timeOut: timeOutInfo,
     face: { reading, holding: out.holding, eyes: timeOutInfo?.progress ?? 0 },
   });
@@ -358,16 +372,17 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
     probeFrame(frame);
     return;
   }
-  if (inputMode === "face") {
+  // la llave de gestos es de manos: mientras se pide, el modo cara también mira las manos
+  if (inputMode === "face" && !keyEntry) {
     faceFrame(frame);
     return;
   }
   // En pausa y con la ventana oculta no hace falta detectar (ahorro de CPU), salvo que se haya
-  // pausado con la «T»: entonces se sigue mirando para reactivar con otra «T».
-  idleNow = !enabled && !visible && !watchWhilePaused;
+  // pausado con la «T» (se sigue mirando para reactivar con otra «T») o se esté pidiendo la llave.
+  idleNow = !enabled && !visible && !watchWhilePaused && !keyEntry;
   if (idleNow) return;
-  // Modo reposo: sin manos hace 2 min, 5 cuadros por segundo.
-  if (!doze.shouldProcess(performance.now())) {
+  // Modo reposo: sin manos hace 2 min, 5 cuadros por segundo (no mientras se pide la llave).
+  if (!keyEntry && !doze.shouldProcess(performance.now())) {
     return;
   }
   measureLuma(frame);
@@ -575,6 +590,7 @@ function handleFrame(frame: VideoFrame | ImageBitmap) {
       raw,
       rawOthers,
       face: null,
+      keyPose: keyEntry ? keyPoseNow(feats, ci) : undefined,
     },
     [...(landmarks ? [landmarks.buffer] : []), ...(raw ? [raw.lm.buffer, ...(raw.world ? [raw.world.buffer] : [])] : [])],
   );
@@ -754,6 +770,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       recording = msg.on;
       // el aplauso de las muestras necesita ver las dos manos
       syncTwoWanted();
+      break;
+    case "keyEntry":
+      keyEntry = msg.on;
+      if (keyEntry) doze.wake(performance.now());
       break;
     case "faceProbe":
       faceProbeOn = msg.on;

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { CornerCalibrator, DWELL_MS } from "../calibration";
+
+/** sostiene el punto con un temblor de ±amp alrededor de p, durante ms */
+function holdShaky(c: CornerCalibrator, p: { x: number; y: number }, amp: number, t0: number, ms: number) {
+  let res = null;
+  for (let t = t0, i = 0; t <= t0 + ms; t += 66, i++) {
+    const r = c.frame({ x: p.x + (i % 2 ? amp : -amp), y: p.y }, null, t);
+    if (r) res = r;
+  }
+  return res;
+}
 import { BG_TEST_MIN_SEC, evaluateBackground, HiddenSession } from "../background";
 import type { WorkerStats } from "../protocol";
 
@@ -76,6 +86,27 @@ describe("calibración por dos esquinas", () => {
 function stat(fps: number, enabled = true): WorkerStats {
   return { type: "stats", fps, cameraFps: 30, dropped: 0, procMs: 40, visible: false, enabled, idle: false, luma: 120, dozing: false, twoMode: false };
 }
+
+describe("calibración del alcance de la cabeza", () => {
+  it("con la cara tolera más temblor que con la mano, y guarda el área", () => {
+    // ±0,012 entre cuadros = 0,024 de salto: la mano no lo da por quieto, la cabeza sí
+    const hand = new CornerCalibrator();
+    hand.start("desk");
+    expect(holdShaky(hand, { x: 0.3, y: 0.38 }, 0.012, 0, DWELL_MS * 2)).toBeNull();
+    expect(hand.view().calibPhase).toBe("corner1");
+
+    const face = new CornerCalibrator();
+    face.start("desk", true);
+    expect(face.forFace).toBe(true);
+    expect(face.view().calibMessage).toMatch(/nariz/);
+    holdShaky(face, { x: 0.3, y: 0.38 }, 0.012, 0, DWELL_MS + 200);
+    expect(face.view().calibPhase).toBe("corner2");
+    const res = holdShaky(face, { x: 0.7, y: 0.62 }, 0.012, 5000, DWELL_MS + 200);
+    expect(res?.rect.left).toBeCloseTo(0.3, 1);
+    expect(res?.rect.right).toBeCloseTo(0.7, 1);
+    expect(face.view().calibMessage).toMatch(/cabeza/);
+  });
+});
 
 describe("prueba de segundo plano", () => {
   it("aprueba con buen ritmo durante más de un minuto", () => {

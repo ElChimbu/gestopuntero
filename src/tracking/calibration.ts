@@ -10,6 +10,8 @@ export type CalibrationPhase = "idle" | "corner1" | "corner2" | "done" | "error"
 
 export const DWELL_MS = 1200;
 export const DWELL_RADIUS = 0.018;
+/** con la cabeza: ~1,5° de giro (sostener la cabeza quieta cuesta más que la mano) */
+export const FACE_DWELL_RADIUS = 0.03;
 const MIN_RECT_W = 0.08;
 const MIN_RECT_H = 0.06;
 /** la segunda esquina tiene que estar al menos a esta distancia de la primera */
@@ -93,7 +95,8 @@ export class CornerCalibrator {
     this.dwell.push({ t, p });
     // conservar solo la racha quieta más reciente
     let i = this.dwell.length - 1;
-    while (i > 0 && dist(this.dwell[i - 1].p, p) <= DWELL_RADIUS) i--;
+    const radius = this.face ? FACE_DWELL_RADIUS : DWELL_RADIUS;
+    while (i > 0 && dist(this.dwell[i - 1].p, p) <= radius) i--;
     this.dwell = this.dwell.slice(i);
     const span = t - this.dwell[0].t;
     this.progress = Math.round(Math.min(span / DWELL_MS, 1) * 20) / 20;

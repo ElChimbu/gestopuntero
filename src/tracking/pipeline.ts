@@ -85,7 +85,9 @@ import { effectiveSettings, HaloTracker } from "./simpleMode";
 import { BASIC_PRACTICE, extraPracticeSteps, TutorialFlow, type TutorialView } from "./tutorial";
 import { FaceProbeStats, probeLogLine, type FaceProbeSummary } from "./faceProbe";
 import { FaceCalibration, type FaceCalibResult, type FaceCalibView } from "./faceCalibration";
-import type { FaceGesture } from "../engine/faceEngine";
+import { DEFAULT_FACE_RECT, type FaceGesture } from "../engine/faceEngine";
+import { KeySequencer, type KeyEvent, type KeyPose } from "../engine/gestureKey";
+import { checkKey, checkPin, loadLock, makeLock, saveLock, validPin, type StoredLock } from "./lock";
 import type { FaceReading } from "../engine/faceExpr";
 
 export type { BackgroundTestResult } from "./background";
@@ -174,6 +176,12 @@ export interface PipelineState {
   faceHolding: { gesture: FaceGesture; progress: number } | null;
   /** modo cara: ojos cerrados, avance hacia la pausa (en décimos) */
   faceEyes: number;
+  /** llave de gestos: si hay una y de cuántas posturas */
+  lock: { configured: boolean; length: number };
+  /** se está pidiendo la llave para reactivar el control */
+  unlock: UnlockView | null;
+  /** creando la llave */
+  keySetup: KeySetupView | null;
   /** grabador de muestras en curso */
   recording: RecorderView | null;
   /** registrando un gesto propio por zonas, o agregándole una perspectiva (Mis gestos) */
@@ -235,6 +243,33 @@ export interface DriftNotice {
 }
 
 /** Datos por frame (no disparan renderizados de React). */
+/** cuánto se espera la llave después de pedir activar */
+const UNLOCK_WINDOW_MS = 30_000;
+/** intentos fallidos seguidos antes de esperar */
+const UNLOCK_MAX_FAILS = 5;
+const UNLOCK_BLOCK_MS = 30_000;
+
+export interface UnlockView {
+  entered: number;
+  total: number;
+  /** cuánto falta para que cuente la postura que se sostiene (0..1); sin decir cuál */
+  holding: number;
+  error: string | null;
+  /** comprobando la llave o el PIN */
+  checking: boolean;
+}
+
+export interface KeySetupView {
+  phase: "record" | "confirm" | "pin" | "done";
+  length: number;
+  /** posturas grabadas en esta pasada (en la pantalla de creación se muestran) */
+  entered: KeyPose[];
+  /** postura que se ve ahora */
+  live: KeyPose | null;
+  holding: number;
+  error: string | null;
+}
+
 export const live = {
   landmarks: null as Float32Array | null,
   controlIndex: -1,
@@ -375,6 +410,9 @@ class Pipeline {
       calibForFace: false,
       faceHolding: null,
       faceEyes: 0,
+      lock: { configured: this.lockData !== null, length: this.lockData?.length ?? 0 },
+      unlock: null,
+      keySetup: null,
       recording: null,
       recordResult: null,
       customRecording: null,
@@ -400,6 +438,8 @@ class Pipeline {
     if (this.started) return;
     this.started = true;
 
+    // antes que nada: Rust no activa el control hasta saber si hay llave de gestos
+    void native.setLockConfigured(this.lockData !== null);
     this.spawnWorker();
 
     try {
@@ -434,6 +474,7 @@ class Pipeline {
     }
 
     await native.onControlState((e) => this.applyEnabled(e.enabled));
+    await native.onUnlockRequest(() => this.beginUnlock());
     await native.onMonitorsChanged((m) => {
       this.setMonitors(m);
       this.pushConfig();
@@ -640,6 +681,7 @@ class Pipeline {
     if (on && this.tutorial) this.closeTutorial();
     if (on && this.store.get().faceProbe) this.closeFaceProbe();
     if (on) this.cancelExprCalibration();
+    if (on && this.unlockSeq) this.endUnlock();
     this.store.set({ enabled: on });
     this.syncTextFocusWatch();
     this.syncUiMagnet();
@@ -684,7 +726,12 @@ class Pipeline {
       handVisible: r.handVisible,
       pointer: r.pointer,
       // con otra proporción de imagen el motor usa el área por defecto (ver applyProfile)
-      rect: st.calibration && !st.calibrationWarning ? st.calibration.rect : DEFAULT_CALIBRATION,
+      // modo cara: el área de la cabeza y el punto de la nariz, como en la vista previa
+      rect: r.face
+        ? (this.settings.faceRect ?? DEFAULT_FACE_RECT)
+        : st.calibration && !st.calibrationWarning
+          ? st.calibration.rect
+          : DEFAULT_CALIBRATION,
       aspect: this.aspect,
       hands: r.hands,
     });
@@ -1063,6 +1110,219 @@ class Pipeline {
     this.store.set(this.calib.view());
   }
 
+  // ─────────────────────────── llave de gestos ───────────────────────────
+
+  private lockData: StoredLock | null = loadLock();
+  private unlockSeq: KeySequencer | null = null;
+  private unlockTimer: ReturnType<typeof setTimeout> | undefined;
+  private unlockFails = 0;
+  private unlockBlockedUntil = 0;
+  private setupSeq: KeySequencer | null = null;
+  private setupFirst: KeyPose[] | null = null;
+
+  /** El worker mira las manos e informa la postura mientras se pide o se crea la llave. */
+  private syncKeyEntry() {
+    this.send({ type: "keyEntry", on: this.unlockSeq !== null || this.setupSeq !== null });
+  }
+
+  /** Rust no activó el control porque falta la llave: se pide (también con la ventana oculta). */
+  private beginUnlock() {
+    const lock = this.lockData;
+    if (!lock) return;
+    clearTimeout(this.unlockTimer);
+    this.unlockTimer = setTimeout(() => {
+      if (!this.unlockSeq) return;
+      void native.hudMessage("No llegó la llave: el control sigue en pausa", "warn");
+      this.endUnlock();
+    }, UNLOCK_WINDOW_MS);
+    if (this.unlockSeq) return;
+    this.unlockSeq = new KeySequencer(lock.length);
+    this.syncKeyEntry();
+    this.store.set({ unlock: { entered: 0, total: lock.length, holding: 0, error: null, checking: false } });
+  }
+
+  /** Deja de pedir la llave (el control sigue como esté). */
+  endUnlock() {
+    clearTimeout(this.unlockTimer);
+    this.unlockSeq = null;
+    this.syncKeyEntry();
+    if (this.store.get().unlock) this.store.set({ unlock: null });
+  }
+
+  private onKeyPose(pose: KeyPose | null, t: number) {
+    if (this.setupSeq) {
+      this.onSetupPose(pose, t);
+      return;
+    }
+    const seq = this.unlockSeq;
+    const view = this.store.get().unlock;
+    if (!seq || !view || view.checking) return;
+    const ev = seq.update(pose, t);
+    const holding = Math.round((seq.holding(t)?.progress ?? 0) * 10) / 10;
+    if (ev?.type === "done") {
+      this.store.set({ unlock: { ...view, entered: view.total, holding: 0, checking: true, error: null } });
+      void this.tryUnlock(() => checkKey(this.lockData!, ev.sequence), "llave");
+      return;
+    }
+    const next = {
+      ...view,
+      entered: seq.entered,
+      holding,
+      error: ev?.type === "timeout" ? "Se cortó: empezá de nuevo desde la primera postura" : ev ? null : view.error,
+    };
+    if (next.entered !== view.entered || next.holding !== view.holding || next.error !== view.error) {
+      this.store.set({ unlock: next });
+      if (ev?.type === "step") void native.hudMessage(`Llave: ${"●".repeat(seq.entered)}${"○".repeat(seq.total - seq.entered)}`, "info");
+    }
+  }
+
+  /** PIN de respaldo: reactiva igual que la llave. */
+  async unlockWithPin(pin: string) {
+    if (!this.lockData || !this.unlockSeq) return;
+    const view = this.store.get().unlock;
+    if (view) this.store.set({ unlock: { ...view, checking: true } });
+    await this.tryUnlock(() => checkPin(this.lockData!, pin), "PIN");
+  }
+
+  private async tryUnlock(check: () => Promise<boolean>, how: "llave" | "PIN") {
+    const now = Date.now();
+    let ok = false;
+    if (now >= this.unlockBlockedUntil) ok = await check();
+    const view = this.store.get().unlock;
+    if (!this.unlockSeq || !view) return;
+    if (ok) {
+      this.unlockFails = 0;
+      void native.logDiagnostic(`control reactivado con ${how === "llave" ? "la llave de gestos" : "el PIN"}`);
+      this.endUnlock();
+      await native.unlockControl();
+      return;
+    }
+    let error: string;
+    if (now < this.unlockBlockedUntil) {
+      error = `Demasiados intentos: esperá ${Math.ceil((this.unlockBlockedUntil - now) / 1000)} s`;
+    } else {
+      this.unlockFails++;
+      error = how === "llave" ? "La llave no coincide: probá de nuevo" : "PIN incorrecto";
+      if (this.unlockFails >= UNLOCK_MAX_FAILS) {
+        this.unlockFails = 0;
+        this.unlockBlockedUntil = now + UNLOCK_BLOCK_MS;
+        error = `Demasiados intentos: esperá ${UNLOCK_BLOCK_MS / 1000} s`;
+      }
+      void native.logDiagnostic(`reactivar: ${how === "llave" ? "llave" : "PIN"} incorrecto`);
+    }
+    void native.hudMessage(error, "warn");
+    this.unlockSeq.reset();
+    this.store.set({ unlock: { ...view, entered: 0, holding: 0, checking: false, error } });
+  }
+
+  /**
+   * Crear (o cambiar) la llave: se graba dos veces y después el PIN de respaldo. Si ya hay una,
+   * hace falta el PIN actual. El control queda en pausa mientras dura.
+   */
+  async startKeySetup(length: number, currentPin = ""): Promise<string | null> {
+    if (this.lockData && !(await checkPin(this.lockData, currentPin))) return "PIN actual incorrecto";
+    if (this.store.get().enabled) await this.setEnabled(false);
+    if (this.calib.active) this.cancelCalibration();
+    this.cancelExprCalibration();
+    this.closeFaceProbe();
+    if (this.practiceSession) this.stopPractice();
+    if (this.recorder) this.stopRecording();
+    this.endUnlock();
+    this.setupSeq = new KeySequencer(length);
+    this.setupFirst = null;
+    this.syncKeyEntry();
+    this.store.set({
+      keySetup: { phase: "record", length, entered: [], live: null, holding: 0, error: null },
+    });
+    return null;
+  }
+
+  cancelKeySetup() {
+    this.setupSeq = null;
+    this.setupFirst = null;
+    this.syncKeyEntry();
+    if (this.store.get().keySetup) this.store.set({ keySetup: null });
+  }
+
+  /** Vuelve a grabar desde la primera vez. */
+  restartKeySetup() {
+    const v = this.store.get().keySetup;
+    if (!v) return;
+    this.setupSeq = new KeySequencer(v.length);
+    this.setupFirst = null;
+    this.syncKeyEntry();
+    this.store.set({ keySetup: { ...v, phase: "record", entered: [], live: null, holding: 0, error: null } });
+  }
+
+  private onSetupPose(pose: KeyPose | null, t: number) {
+    const seq = this.setupSeq!;
+    const v = this.store.get().keySetup;
+    if (!v || (v.phase !== "record" && v.phase !== "confirm")) return;
+    const ev: KeyEvent | null = seq.update(pose, t);
+    const holding = Math.round((seq.holding(t)?.progress ?? 0) * 10) / 10;
+    let next: KeySetupView = { ...v, live: pose, holding };
+    if (ev?.type === "step") next = { ...next, entered: [...v.entered, ev.pose], error: null };
+    else if (ev?.type === "timeout") next = { ...next, entered: [], error: "Se cortó: empezá de nuevo desde la primera postura" };
+    else if (ev?.type === "done") {
+      if (v.phase === "record") {
+        this.setupFirst = ev.sequence;
+        next = { ...next, phase: "confirm", entered: [], error: null };
+      } else if (this.setupFirst && ev.sequence.join() === this.setupFirst.join()) {
+        // listo: se deja de mirar las manos; falta el PIN
+        this.setupSeq = null;
+        this.syncKeyEntry();
+        next = { ...next, phase: "pin", entered: ev.sequence, live: null, holding: 0, error: null };
+      } else {
+        this.setupFirst = null;
+        next = { ...next, phase: "record", entered: [], error: "No coincidió con la primera vez: grabala de nuevo" };
+      }
+    }
+    if (
+      next.phase !== v.phase ||
+      next.entered.length !== v.entered.length ||
+      next.live !== v.live ||
+      next.holding !== v.holding ||
+      next.error !== v.error
+    )
+      this.store.set({ keySetup: next });
+  }
+
+  /** Último paso: el PIN de respaldo (dos veces). Guarda la llave como hash. */
+  async finishKeySetup(pin: string, again: string) {
+    const v = this.store.get().keySetup;
+    const seq = this.setupFirst;
+    if (!v || v.phase !== "pin" || !seq) return;
+    let error: string | null = null;
+    if (!validPin(pin)) error = "El PIN tiene que tener entre 4 y 8 números";
+    else if (pin !== again) error = "Los dos PIN no coinciden";
+    if (error) {
+      this.store.set({ keySetup: { ...v, error } });
+      return;
+    }
+    const lock = await makeLock(seq, pin);
+    saveLock(lock);
+    this.lockData = lock;
+    this.setupSeq = null;
+    this.setupFirst = null;
+    this.syncKeyEntry();
+    await native.setLockConfigured(true);
+    this.store.set({ lock: { configured: true, length: lock.length }, keySetup: { ...v, phase: "done", error: null } });
+    void native.logDiagnostic(`llave de gestos guardada (${lock.length} posturas)`);
+  }
+
+  /** Quita la llave (con el PIN). */
+  async removeLock(pin: string): Promise<string | null> {
+    if (!this.lockData) return null;
+    if (!(await checkPin(this.lockData, pin))) return "PIN incorrecto";
+    saveLock(null);
+    this.lockData = null;
+    this.endUnlock();
+    await native.setLockConfigured(false);
+    this.store.set({ lock: { configured: false, length: 0 } });
+    void native.logDiagnostic("llave de gestos quitada");
+    return null;
+  }
+
   // ─────────────────────────── modo cara ───────────────────────────
 
   /**
@@ -1210,6 +1470,7 @@ class Pipeline {
         break;
       case "ready":
         this.store.set({ model: "ready", delegate: msg.delegate, modelError: null });
+        this.syncKeyEntry();
         if (this.recorder) this.send({ type: "record", on: true });
         this.maybeAutoEnable();
         void native.logDiagnostic(`modelo listo (${msg.delegate})`);
@@ -1278,8 +1539,11 @@ class Pipeline {
       timeOutProgress: r.timeOut ? Math.round(r.timeOut.progress * 10) / 10 : 0,
     });
     this.onCustomResult(r.custom);
-    if (r.face) {
-      this.onFaceResult(r, t);
+    if (r.keyPose !== undefined) this.onKeyPose(r.keyPose, t);
+    // modo cara: lo de las manos (perfiles, cámara corrida, calidad, cansancio) no corre; los
+    // resultados vacíos del worker (pausa, configuración) tampoco tocan la calibración en curso
+    if (r.face || this.settings.inputMode === "face") {
+      if (r.face) this.onFaceResult(r, t);
       return;
     }
     // aviso de cansancio: solo con el brazo en el aire (modo normal) y el control activo
